@@ -1,0 +1,93 @@
+:root {
+  color-scheme: dark;
+  --bg: #11171b;
+  --surface: #192126;
+  --surface-2: #202a30;
+  --surface-3: #29353c;
+  --border: #303d44;
+  --text: #e6edf0;
+  --muted: #a1adb4;
+  --subtle: #72828b;
+  --accent: #79c9b0;
+  --accent-soft: #79c9b01c;
+  --accent-ink: #0c2820;
+  --shadow: 0 10px 32px #00000035, 0 2px 6px #00000020;
+  --danger: #ef8c83;
+  font-family: 'Inter Variable', Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
+  font-weight: 400;
+  background: var(--bg);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f2f5f4;
+  --surface: #ffffff;
+  --surface-2: #edf2f0;
+  --surface-3: #e0e9e5;
+  --border: #d4ded9;
+  --text: #192923;
+  --muted: #52665d;
+  --subtle: #74877d;
+  --accent: #197c61;
+  --accent-soft: #197c6114;
+  --accent-ink: #ffffff;
+  --shadow: 0 10px 32px #1a37251a, 0 2px 6px #1a372510;
+  --danger: #a32d25;
+}
+:root[data-theme="purple"] {
+  color-scheme: dark;
+  --bg: #191621;
+  --surface: #221e2e;
+  --surface-2: #2b263a;
+  --surface-3: #373047;
+  --border: #3e3650;
+  --text: #eee8f7;
+  --muted: #b2a8c2;
+  --subtle: #817590;
+  --accent: #b9a4e7;
+  --accent-soft: #b9a4e71c;
+  --accent-ink: #241436;
+}
+:root[data-theme="ocean"] {
+  color-scheme: dark;
+  --bg: #101e26;
+  --surface: #182a34;
+  --surface-2: #203440;
+  --surface-3: #2a4350;
+  --border: #304956;
+  --text: #e2f0f4;
+  --muted: #9eb6c1;
+  --subtle: #6c8e9c;
+  --accent: #79c5d9;
+  --accent-soft: #79c5d91c;
+  --accent-ink: #102b34;
+}
+:root[data-theme="sunset"] {
+  color-scheme: dark;
+  --bg: #201717;
+  --surface: #2b2020;
+  --surface-2: #362727;
+  --surface-3: #443131;
+  --border: #4b3533;
+  --text: #f5e9e4;
+  --muted: #c5aca3;
+  --subtle: #92746b;
+  --accent: #e7aa86;
+  --accent-soft: #e7aa861c;
+  --accent-ink: #351d13;
+}
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; min-width: 320px; min-height: 100vh; }
+button, textarea { font: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: not-allowed; }
+button:focus-visible, textarea:focus-visible, a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+svg { flex-shrink: 0; }
+::selection { color: var(--text); background: var(--accent-soft); }

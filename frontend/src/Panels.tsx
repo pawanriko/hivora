@@ -1,0 +1,305 @@
+import { useState } from 'react'
+import type { Agent, RunDetail, RunSummary, NodeInfo, NodeStatus } from './types'
+import { Icon } from './Icon'
+import './panels.css'
+
+type SidebarProps = {
+  agents: Agent[]
+  statuses?: Record<string, NodeStatus>
+  run: RunDetail | null
+  goal: string
+  setGoal: (v: string) => void
+  selected: string
+  onSelect: (id: string) => void
+  collapsed: boolean
+  onToggle: () => void
+  view: 'workflow' | 'executions'
+  onView: (v: 'workflow' | 'executions') => void
+  busy: boolean
+}
+
+type InspectorProps = {
+  node: NodeInfo | null
+  run: RunDetail | null
+  collapsed: boolean
+  onToggle: () => void
+}
+
+type HistoryProps = {
+  runs: RunSummary[]
+  loading: boolean
+  onOpen: (id: number) => void
+  onRefresh: () => void
+  error: string | null
+  hasMore: boolean
+  onMore: () => void
+}
+
+function Status({ value }: { value: string }) {
+  return (
+    <span className="hp-status" data-status={value}>
+      <span aria-hidden="true" />{value.replace('-', ' ')}
+    </span>
+  )
+}
+
+function timestamp(date: string) {
+  return new Date(date).toLocaleString(undefined, {
+    month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit',
+  })
+}
+
+export function History({ runs, loading, onOpen, onRefresh, error, hasMore, onMore }: HistoryProps) {
+  return (
+    <section className="hp-history" aria-labelledby="history-title" aria-busy={loading}>
+      <header>
+        <h2 id="history-title">Executions</h2>
+        <button type="button" onClick={onRefresh} disabled={loading}>
+          <Icon name="refresh-cw" size={14} /> Refresh
+        </button>
+      </header>
+      {error && <p role="alert">{error}</p>}
+      {loading && <p role="status">Loading executions…</p>}
+      {!loading && !error && !runs.length && (
+        <p>Run a workflow to see its history here.</p>
+      )}
+      {runs.length > 0 && (
+        <div className="hp-runs">
+          <div className="hp-run hp-run-labels" aria-hidden="true">
+            <span>Run</span><span>Goal</span><span>Status</span><span>Started</span>
+          </div>
+          {runs.map(run => (
+            <button
+              className="hp-run"
+              key={run.id}
+              type="button"
+              onClick={() => onOpen(run.id)}
+              disabled={loading}
+            >
+              <span>#{run.id}</span>
+              <strong title={run.goal}>{run.goal}</strong>
+              <Status value={run.status} />
+              <time dateTime={run.created_at}>{timestamp(run.created_at)}</time>
+              <Icon name="chevron-right" size={15} />
+            </button>
+          ))}
+        </div>
+      )}
+      {hasMore && <button className="hp-more" type="button" onClick={onMore} disabled={loading}>Load more</button>}
+    </section>
+  )
+}
+
+const presets = [
+  ['Build API', 'Build a Django API for a habit tracker and review the code.'],
+  ['BCA exam', 'Prepare short DBMS revision notes and practice questions for my BCA exam.'],
+  ['AdLens', 'Analyze an ad creative with AdLens and suggest one experiment.'],
+]
+
+function PanelToggle({ side, collapsed, onToggle }: {
+  side: 'left' | 'right'
+  collapsed: boolean
+  onToggle: () => void
+}) {
+  const label = (collapsed ? 'Expand ' : 'Collapse ') + (side === 'left' ? 'sidebar' : 'inspector')
+  return (
+    <button
+      type="button"
+      className="hp-toggle"
+      title={label}
+      aria-label={label}
+      aria-expanded={!collapsed}
+      onClick={onToggle}
+    >
+      <Icon name={`panel-${side}`} size={17} />
+    </button>
+  )
+}
+
+export function Sidebar({
+  agents, statuses, run, goal, setGoal, selected, onSelect, collapsed, onToggle, view, onView, busy,
+}: SidebarProps) {
+  const goalLength = Array.from(goal.trim()).length
+  return (
+    <aside className="hp-sidebar" aria-label="Workflow sidebar" data-collapsed={collapsed}>
+      <header className="hp-heading">
+        <h2>Workspace</h2>
+        <PanelToggle side="left" collapsed={collapsed} onToggle={onToggle} />
+      </header>
+      <nav aria-label="Workspace">
+        {(['workflow', 'executions'] as const).map(page => {
+          const label = page === 'workflow' ? 'Workflow' : 'Executions'
+          return (
+            <button
+              type="button"
+              key={page}
+              title={label}
+              aria-label={label}
+              aria-current={page === view ? 'page' : undefined}
+              onClick={() => onView(page)}
+            >
+              <Icon name={page === 'workflow' ? 'workflow' : 'history'} size={16} />
+              <span>{label}</span>
+            </button>
+          )
+        })}
+      </nav>
+      {!collapsed && view === 'workflow' && (
+        <div className="hp-goal">
+          <label htmlFor="workflow-goal">
+            Goal
+            {goalLength > 3500 && <span>{goalLength} / 4000</span>}
+          </label>
+          <textarea
+            id="workflow-goal"
+            placeholder="What should your agents do?"
+            value={goal}
+            disabled={busy}
+            aria-invalid={goalLength > 4000}
+            rows={3}
+            onChange={event => setGoal(event.target.value)}
+          />
+          <div className="hp-presets">
+            {presets.map(([label, text]) => (
+              <button
+                type="button"
+                key={label}
+                title={text}
+                disabled={busy}
+                onClick={() => setGoal(text)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {view === 'workflow' && (
+        <section className="hp-agents" aria-label="Agents">
+          {!collapsed && <h3>Agents <span>{agents.length}</span></h3>}
+          <div>
+            {agents.map(agent => {
+              const task = run?.tasks.find(task => task.agent.slug === agent.slug)
+              const state = statuses?.[agent.slug] ?? task?.status ?? (run ? 'not-selected' : 'idle')
+              const text = state.replace('-', ' ')
+              return (
+                <button
+                  type="button"
+                  key={agent.slug}
+                  aria-pressed={selected === agent.slug}
+                  title={`${agent.name} · ${text}`}
+                  aria-label={`${agent.name}, ${text}`}
+                  onClick={() => onSelect(agent.slug)}
+                >
+                  <Icon name={agent.icon} size={16} style={{ color: 'color-mix(in srgb, ' + agent.color + ' 32%, var(--muted))' }} />
+                  {!collapsed && <span className="hp-name">{agent.name}</span>}
+                  <span className="hp-dot" data-status={state} aria-hidden="true" />
+                </button>
+              )
+            })}
+          </div>
+        </section>
+      )}
+    </aside>
+  )
+}
+
+function Parameters({ node, run }: Pick<InspectorProps, 'run'> & { node: NodeInfo }) {
+  const { agent, task } = node
+  return (
+    <>
+      {agent && <p className="hp-description">{agent.description}</p>}
+      <dl className="hp-fields">
+        <dt>Status</dt><dd><Status value={node.status} /></dd>
+        {agent && <><dt>Model</dt><dd>{agent.model}</dd></>}
+        {run && <><dt>Run</dt><dd>#{run.id}</dd></>}
+        {task && <><dt>Wave</dt><dd>{task.wave}</dd></>}
+        {node.kind === 'final' && run && (
+          <>
+            <dt>Tasks</dt><dd>{run.tasks.length}</dd>
+            <dt>Approvals</dt><dd>{run.approvals.length}</dd>
+          </>
+        )}
+      </dl>
+      {task && (
+        <div className="hp-assignment">
+          <h3>Task</h3>
+          <strong>{task.title}</strong>
+          <p>{task.instruction}</p>
+        </div>
+      )}
+      {node.kind === 'goal' && (
+        <div className="hp-assignment">
+          <h3>Goal</h3>
+          <p>{run?.goal || 'Enter a goal in the sidebar to start a workflow.'}</p>
+        </div>
+      )}
+    </>
+  )
+}
+
+function Output({ node, run }: Pick<InspectorProps, 'run'> & { node: NodeInfo }) {
+  const [copyState, setCopyState] = useState('Copy')
+  if (!run || node.status === 'idle' || node.status === 'working' || node.status === 'not-selected') {
+    return <p className="hp-description">{node.status === 'not-selected'
+      ? 'This agent was not assigned to this run.'
+      : 'No output yet.'}</p>
+  }
+
+  const output = node.kind === 'goal'
+    ? { goal: run.goal }
+    : node.kind === 'final'
+      ? { final_result: run.final_result, approvals: run.approvals }
+      : node.task
+  if (!output) return <p className="hp-description">No output yet.</p>
+  const json = JSON.stringify(output, null, 2)
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(json)
+      setCopyState('Copied')
+    } catch {
+      setCopyState('Select text to copy')
+    }
+  }
+
+  return (
+    <div className="hp-output">
+      <button type="button" onClick={copy} aria-live="polite">
+        <Icon name="copy" size={13} /> {copyState}
+      </button>
+      <pre>{json}</pre>
+    </div>
+  )
+}
+
+export function Inspector({ node, run, collapsed, onToggle }: InspectorProps) {
+  const [showOutput, setShowOutput] = useState(false)
+  return (
+    <aside className="hp-inspector" aria-label="Node inspector" data-collapsed={collapsed}>
+      <header className="hp-heading">
+        <h2>Inspector</h2>
+        <PanelToggle side="right" collapsed={collapsed} onToggle={onToggle} />
+      </header>
+      {!collapsed && (node ? (
+        <>
+          <div className="hp-node">
+            <Icon name={node.icon} size={21} style={{ color: 'var(--accent)' }} />
+            <div><strong>{node.title}</strong><span>{node.role}</span></div>
+          </div>
+          <div className="hp-tabs" role="group" aria-label="Inspector view">
+            <button type="button" aria-pressed={!showOutput} onClick={() => setShowOutput(false)}>
+              Parameters
+            </button>
+            <button type="button" aria-pressed={showOutput} onClick={() => setShowOutput(true)}>
+              Output <span>JSON</span>
+            </button>
+          </div>
+          {showOutput
+            ? <Output key={`${node.id}-${run?.id}`} node={node} run={run} />
+            : <Parameters node={node} run={run} />}
+        </>
+      ) : <p className="hp-description">Select a node to inspect its parameters and output.</p>)}
+    </aside>
+  )
+}
