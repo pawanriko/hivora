@@ -1,0 +1,70 @@
+import importlib.util
+import os
+import secrets
+from pathlib import Path
+from unittest.mock import patch
+
+from django.core.exceptions import ImproperlyConfigured
+from django.test import SimpleTestCase
+
+from hivora.config import database_config
+
+
+def read_settings(**env):
+    # Execute the real settings module without inheriting developer credentials.
+    with patch.dict(os.environ, env, clear=True), patch("dotenv.load_dotenv"):
+        spec = importlib.util.find_spec("hivora.settings")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return vars(module)
+
+
+class ConfigurationTests(SimpleTestCase):
+    def test_blank_secret_stops_startup(self):
+        with self.assertRaisesMessage(ImproperlyConfigured, "DJANGO_SECRET_KEY"):
+            read_settings(DJANGO_SECRET_KEY="  ")
+
+    def test_debug_requires_explicit_opt_in(self):
+        key = secrets.token_urlsafe(64)
+        self.assertFalse(read_settings(DJANGO_SECRET_KEY=key)["DEBUG"])
+        for value, expected in (("false", False), ("tru", False), ("TRUE", True)):
+            config = read_settings(DJANGO_SECRET_KEY=key, DJANGO_DEBUG=value)
+            self.assertIs(config["DEBUG"], expected)
+            self.assertFalse(config["STAFF_API"])
+
+    def test_local_sqlite_fallback_and_override(self):
+        base = Path.cwd()
+        self.assertEqual(database_config("", base)["NAME"], base / "db.sqlite3")
+        db = database_config("sqlite:///other.sqlite3", base)
+        self.assertEqual(db["NAME"], "other.sqlite3")
+
+    def test_render_requires_hosts_postgres_and_tls(self):
+        env = {"RENDER": "true", "DJANGO_SECRET_KEY": secrets.token_urlsafe(64)}
+        with self.assertRaisesMessage(ImproperlyConfigured, "ALLOWED_HOSTS"):
+            read_settings(**env)
+        env["ALLOWED_HOSTS"] = "demo.example"
+        for url in (
+            "",
+            "sqlite:///db.sqlite3",
+            "postgres://db.example/main?sslmode=disable",
+        ):
+            with self.subTest(url=url), self.assertRaises(ImproperlyConfigured):
+                read_settings(**env, DATABASE_URL=url)
+
+    def test_render_configuration_preserves_neon_options(self):
+        config = read_settings(
+            DJANGO_SECRET_KEY=secrets.token_urlsafe(64),
+            RENDER="true",
+            DJANGO_DEBUG="true",
+            ALLOWED_HOSTS="demo.example, api.example ",
+            DATABASE_URL="postgresql://db.example/main?channel_binding=require",
+        )
+        self.assertTrue(config["STAFF_API"])
+        self.assertFalse(config["DEBUG"])
+        self.assertTrue(config["SECURE_SSL_REDIRECT"])
+        self.assertEqual(config["ALLOWED_HOSTS"], ["demo.example", "api.example"])
+        db = config["DATABASES"]["default"]
+        self.assertEqual(db["ENGINE"], "django.db.backends.postgresql")
+        self.assertEqual(db["OPTIONS"]["sslmode"], "require")
+        self.assertEqual(db["OPTIONS"]["channel_binding"], "require")
+        self.assertTrue(db["DISABLE_SERVER_SIDE_CURSORS"])
