@@ -1,4 +1,6 @@
-from django.db import transaction
+import os
+
+from django.db import DatabaseError, connection, transaction
 from django.db.models import Prefetch
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, serializers, status
@@ -6,6 +8,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from .audit import record_agent, record_decision
 from .models import Agent, ApprovalItem, Run, Task
 from .queue import AgentsUnavailable, UnsafeGoal, enqueue_run, kick_worker
 from .serializers import (
@@ -23,7 +26,22 @@ class HealthView(APIView):
     authentication_classes = ()
 
     def get(self, request):
-        return Response({"status": "ok"})
+        db = True
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT 1")
+                cursor.fetchone()
+        except DatabaseError:
+            db = False
+        return Response(
+            {
+                "status": "ok" if db else "degraded",
+                "db": db,
+                "groq_configured": bool(os.getenv("GROQ_API_KEY", "").strip()),
+                "gemini_configured": bool(os.getenv("GEMINI_API_KEY", "").strip()),
+            },
+            status=status.HTTP_200_OK if db else status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
 
 
 class AgentList(generics.ListAPIView):
@@ -41,12 +59,20 @@ class ManageAgents(generics.ListCreateAPIView):
     queryset = Agent.objects.all()
     serializer_class = ManagedAgentSerializer
 
+    @transaction.atomic
+    def perform_create(self, serializer):
+        record_agent(serializer.save(), created=True)
+
 
 class ManageAgent(generics.UpdateAPIView):
     queryset = Agent.objects.all()
     lookup_field = "slug"
     serializer_class = ManagedAgentSerializer
     http_method_names = ["patch", "options"]
+
+    @transaction.atomic
+    def perform_update(self, serializer):
+        record_agent(serializer.save(), created=False)
 
 
 def detailed_runs():
@@ -138,6 +164,7 @@ class Rerun(APIView):
 
 
 class DecideApproval(APIView):
+    @transaction.atomic
     def post(self, request, pk, decision):
         if request.data != {}:
             return Response(
@@ -148,10 +175,12 @@ class DecideApproval(APIView):
             )
         # Only a pending row can change. Concurrent decisions compete in a
         # single SQL UPDATE, including on SQLite where row locks are absent.
-        ApprovalItem.objects.filter(pk=pk, status=ApprovalItem.Status.PENDING).update(
-            status=decision
-        )
+        changed = ApprovalItem.objects.filter(
+            pk=pk, status=ApprovalItem.Status.PENDING
+        ).update(status=decision)
         item = get_object_or_404(ApprovalItem, pk=pk)
+        if changed:
+            record_decision(item)
         if item.status != decision:
             return Response(
                 {"detail": "This decision is final.", "status": item.status},
