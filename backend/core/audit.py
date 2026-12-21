@@ -1,0 +1,64 @@
+"""Explicit event writers. Never pass request bodies, prompts, outputs or errors."""
+
+from django.utils.decorators import method_decorator
+from django.views.decorators.cache import never_cache
+from rest_framework import serializers
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from .models import AuditEntry, Run
+
+Event = AuditEntry.Event
+
+
+def record_login(user):
+    AuditEntry.objects.create(event=Event.LOGIN, details={"user_id": user.pk})
+
+
+def record_agent(agent, *, created):
+    AuditEntry.objects.create(
+        event=Event.AGENT_CREATED if created else Event.AGENT_EDITED,
+        details={"agent_id": agent.pk, "slug": agent.slug},
+    )
+
+
+def record_decision(item):
+    AuditEntry.objects.create(
+        event=Event.APPROVAL_DECIDED,
+        details={"approval_id": item.pk, "run_id": item.run_id, "status": item.status},
+    )
+
+
+def record_run_created(run):
+    AuditEntry.objects.create(
+        event=Event.RUN_CREATED, details={"run_id": run.pk, "status": Run.Status.QUEUED}
+    )
+
+
+def record_run_finished(run):
+    AuditEntry.objects.create(
+        event=Event.RUN_FINISHED, details={"run_id": run.pk, "status": run.status}
+    )
+
+
+class _Page(serializers.Serializer):
+    limit = serializers.IntegerField(default=50, min_value=1, max_value=100)
+    offset = serializers.IntegerField(default=0, min_value=0, max_value=2**31 - 1)
+
+
+class _Entry(serializers.ModelSerializer):
+    class Meta:
+        model = AuditEntry
+        fields = ("id", "event", "created_at", "details")
+        read_only_fields = fields
+
+
+@method_decorator(never_cache, name="dispatch")
+class AuditList(APIView):
+    def get(self, request):
+        page = _Page(data=request.query_params)
+        page.is_valid(raise_exception=True)
+        start = page.validated_data["offset"]
+        stop = start + page.validated_data["limit"]
+        entries = AuditEntry.objects.all()[start:stop]
+        return Response(_Entry(entries, many=True).data)

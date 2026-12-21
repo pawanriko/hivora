@@ -5,7 +5,7 @@ from rest_framework import serializers
 
 from .agents import AGENTS
 from .llm import GEMINI_MODELS, GROQ_MODELS, clean_text
-from .models import Agent, ApprovalItem, Run, Task
+from .models import USAGE_FIELDS, Agent, ApprovalItem, Run, Task
 
 
 class AgentSerializer(serializers.ModelSerializer):
@@ -134,6 +134,7 @@ class TaskSerializer(serializers.ModelSerializer):
             "sort_order",
             "started_at",
             "finished_at",
+            *USAGE_FIELDS,
         )
 
 
@@ -161,7 +162,7 @@ class RunInputSerializer(serializers.Serializer):
 class RunSummarySerializer(serializers.ModelSerializer):
     class Meta:
         model = Run
-        fields = ("id", "goal", "status", "created_at", "finished_at")
+        fields = ("id", "goal", "status", "created_at", "finished_at", *USAGE_FIELDS)
 
 
 class RunDetailSerializer(RunSummarySerializer):

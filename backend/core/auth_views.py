@@ -4,6 +4,7 @@ import threading
 
 from django.contrib.auth import authenticate, login, logout
 from django.core.cache import cache
+from django.db import transaction
 from django.http import JsonResponse
 from django.middleware.csrf import get_token
 from django.utils.decorators import method_decorator
@@ -13,6 +14,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from .audit import record_login
 from .permissions import is_owner
 
 _attempt_lock = threading.Lock()
@@ -91,7 +93,9 @@ class LoginView(APIView):
         )
         if user is None or not is_owner(user):
             return Response({"detail": "Invalid username or password."}, status=401)
-        login(request, user)
+        with transaction.atomic():
+            login(request, user)
+            record_login(user)
         cache.delete(key)
         return _session(request)
 
