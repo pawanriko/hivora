@@ -1,4 +1,4 @@
-import type { Agent, ApprovalItem, RunDetail, RunSummary, Task } from './types'
+import type { Agent, ApprovalItem, ManagedAgent, RunDetail, RunSummary, Session, Task } from './types'
 
 export type Decision = 'approve' | 'reject'
 
@@ -8,6 +8,10 @@ export function normalizeApiUrl(value = ''): string {
 }
 
 const base = normalizeApiUrl(import.meta.env?.VITE_API_URL)
+export const sessionExpired = 'hivora:session-expired'
+// Django rotates its CSRF secret on sign-in. Keep only the latest masked
+// token in memory. Session cookies stay under browser control.
+let csrfToken = ''
 
 export class ApiError extends Error {
   readonly status: number
@@ -20,13 +24,13 @@ export class ApiError extends Error {
 }
 
 function errorMessage(status: number, data: unknown): string {
-  if (status === 401 || status === 403) {
-    return 'Access denied. For a hosted server, sign in to Django admin on this site and retry.'
-  }
+  if (status === 401) return 'Invalid username or password.'
+  if (status === 403) return 'Your session is no longer valid. Sign in again.'
   if (data && typeof data === 'object') {
     if ('detail' in data && typeof data.detail === 'string') return data.detail
-    if ('goal' in data && Array.isArray(data.goal) && typeof data.goal[0] === 'string') {
-      return data.goal[0]
+    for (const [field, errors] of Object.entries(data)) {
+      if (!Array.isArray(errors) || typeof errors[0] !== 'string') continue
+      return ['goal', 'non_field_errors'].includes(field) ? errors[0] : field + ' · ' + errors[0]
     }
   }
   return 'Hivora request failed (HTTP ' + status + ').'
@@ -34,16 +38,20 @@ function errorMessage(status: number, data: unknown): string {
 
 const invalidData = 'Unexpected API response. Check VITE_API_URL and the Django server.'
 
-async function request(path: string, signal?: AbortSignal, body?: object): Promise<unknown> {
+async function request(
+  path: string, signal?: AbortSignal, body?: object, method = body ? 'POST' : 'GET',
+): Promise<unknown> {
   const url = base + path
+  if (new URL(url, location.href).origin !== location.origin) {
+    throw new ApiError(0, 'Set VITE_API_URL to /api on this site. Cross-origin sign-in is disabled.')
+  }
+
   const headers: Record<string, string> = { Accept: 'application/json' }
-  if (body) {
-    headers['Content-Type'] = 'application/json'
-    // Never send an admin CSRF token to a cross-origin demo server.
-    if (typeof document !== 'undefined' && new URL(url, location.href).origin === location.origin) {
-      const token = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/)?.[1]
-      if (token) headers['X-CSRFToken'] = token
-    }
+  const token = csrfToken
+  if (body) headers['Content-Type'] = 'application/json'
+  if (method !== 'GET') {
+    if (!token) throw new ApiError(403, 'Session unavailable. Reload this page and sign in.')
+    headers['X-CSRFToken'] = token
   }
 
   const controller = new AbortController()
@@ -53,7 +61,8 @@ async function request(path: string, signal?: AbortSignal, body?: object): Promi
   const timeout = setTimeout(cancel, 30_000)
   try {
     const response = await fetch(url, {
-      method: body ? 'POST' : 'GET',
+      method,
+      mode: 'same-origin',
       headers,
       body: body ? JSON.stringify(body) : undefined,
       credentials: 'same-origin',
@@ -61,6 +70,12 @@ async function request(path: string, signal?: AbortSignal, body?: object): Promi
       redirect: 'error',
       signal: controller.signal,
     })
+    if (response.status === 204 && method === 'DELETE') return
+    if ((response.status === 401 || response.status === 403) &&
+        !path.startsWith('/auth/') && token && token === csrfToken && !signal?.aborted) {
+      csrfToken = ''
+      window.dispatchEvent(new Event(sessionExpired))
+    }
     const data: unknown = await response.json().catch(error => {
       if (error instanceof SyntaxError) return null
       throw error
@@ -71,7 +86,10 @@ async function request(path: string, signal?: AbortSignal, body?: object): Promi
   } catch (error) {
     if (signal?.aborted || error instanceof ApiError) throw error
     const reason = controller.signal.aborted ? 'The request timed out.' : 'Could not reach the Hivora API.'
-    throw new ApiError(0, reason + (body ? ' Check execution history before retrying.' : ' Check your connection and the server.'))
+    const advice = path === '/runs/' && method === 'POST'
+      ? ' Check execution history before retrying.'
+      : ' Check your connection and the server.'
+    throw new ApiError(0, reason + advice)
   } finally {
     clearTimeout(timeout)
     signal?.removeEventListener('abort', cancel)
@@ -125,14 +143,72 @@ function detail(value: unknown): RunDetail {
   return { ...value, tasks: value.tasks, approvals: value.approvals, final_result: value.final_result }
 }
 
+async function auth(path: string, signal?: AbortSignal, body?: object): Promise<Session> {
+  const data = await request('/auth/' + path + '/', signal, body)
+  if (!data || typeof data !== 'object' || !('authenticated' in data) ||
+      !('username' in data) || !('csrfToken' in data) ||
+      typeof data.csrfToken !== 'string' || !data.csrfToken.trim() ||
+      (path === 'login' && !data.authenticated) || (path === 'logout' && data.authenticated)) {
+    throw new ApiError(200, invalidData)
+  }
+  if (signal?.aborted) throw new DOMException('Request canceled', 'AbortError')
+  if (data.authenticated === true && typeof data.username === 'string' && data.username) {
+    csrfToken = data.csrfToken
+    return { authenticated: true, username: data.username, csrfToken }
+  }
+  if (data.authenticated === false && data.username === null) {
+    csrfToken = data.csrfToken
+    return { authenticated: false, username: null, csrfToken }
+  }
+  throw new ApiError(200, invalidData)
+}
+
+function isManagedAgent(value: unknown): value is ManagedAgent {
+  return isAgent(value) && 'system_prompt' in value && typeof value.system_prompt === 'string'
+}
+
+type AgentInput = Omit<ManagedAgent, 'id'>
+
 export const api = {
+  session: (signal?: AbortSignal) => auth('session', signal),
+  login: (username: string, password: string, signal?: AbortSignal) =>
+    auth('login', signal, { username, password }),
+  logout: (signal?: AbortSignal) => auth('logout', signal, {}),
+  async managedAgents(signal?: AbortSignal): Promise<ManagedAgent[]> {
+    const data = await request('/agents/manage/', signal)
+    if (!Array.isArray(data) || !data.every(isManagedAgent)) throw new ApiError(200, invalidData)
+    return data
+  },
+  async createAgent(input: AgentInput, signal?: AbortSignal): Promise<ManagedAgent> {
+    const data = await request('/agents/manage/', signal, input)
+    if (!isManagedAgent(data) || data.slug !== input.slug) throw new ApiError(201, invalidData)
+    return data
+  },
+  async updateAgent(
+    slug: string, input: Partial<Omit<AgentInput, 'slug'>>, signal?: AbortSignal,
+  ): Promise<ManagedAgent> {
+    const data = await request('/agents/manage/' + encodeURIComponent(slug) + '/', signal, input, 'PATCH')
+    if (!isManagedAgent(data) || data.slug !== slug) throw new ApiError(200, invalidData)
+    return data
+  },
+  async deleteRun(id: number, signal?: AbortSignal): Promise<void> {
+    const data = await request('/runs/' + id + '/', signal, undefined, 'DELETE')
+    if (data !== undefined) throw new ApiError(200, invalidData)
+  },
+  async rerun(id: number, signal?: AbortSignal): Promise<RunDetail> {
+    return detail(await request('/runs/' + id + '/rerun/', signal, {}))
+  },
   async agents(signal?: AbortSignal): Promise<Agent[]> {
     const data = await request('/agents/', signal)
     if (!Array.isArray(data) || !data.every(isAgent)) throw new ApiError(200, invalidData)
     return data
   },
-  async runs(signal?: AbortSignal, offset = 0): Promise<RunSummary[]> {
-    const data = await request('/runs/' + (offset ? '?offset=' + offset : ''), signal)
+  async runs(signal?: AbortSignal, offset = 0, search = '', status = ''): Promise<RunSummary[]> {
+    const params = new URLSearchParams()
+    if (offset) params.set('offset', String(offset))
+    if (search.trim()) params.set('search', search.trim())
+    if (status) params.set('status', status)
+    const data = await request('/runs/' + (params.size ? '?' + params : ''), signal)
     if (!Array.isArray(data) || !data.every(isSummary)) throw new ApiError(200, invalidData)
     return data
   },

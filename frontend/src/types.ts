@@ -23,3 +23,12 @@ export interface NodeInfo {
   id: string; title: string; role: string; icon: string; status: NodeStatus
   kind: 'goal' | 'agent' | 'final'; agent?: Agent; task?: Task
 }
+
+export interface ManagedAgent extends Agent {
+  system_prompt: string
+}
+
+export type Session = { csrfToken: string } & (
+  | { authenticated: true; username: string }
+  | { authenticated: false; username: null }
+)

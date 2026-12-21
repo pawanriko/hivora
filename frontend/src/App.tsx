@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { BrandMark, Icon } from './Icon'
 import { Canvas } from './Canvas'
 import { History, Inspector, Sidebar } from './Panels'
+import { AgentManager } from './AgentManager'
+import { useAuth } from './Auth'
 import { DEFAULT_AGENTS, getNode, getStatuses } from './graph'
 import { useWorkflow } from './useWorkflow'
 import type { RunDetail } from './types'
@@ -37,7 +39,7 @@ function ThemePicker({ theme, setTheme }: { theme: Theme; setTheme: (theme: Them
       if (!wrapper.current?.contains(event.target as Node)) setOpen(false)
     }
     function key(event: KeyboardEvent) {
-      if (event.key === 'Escape') { setOpen(false); trigger.current?.focus() }
+      if (event.key === 'Escape') { event.preventDefault(); setOpen(false); trigger.current?.focus() }
     }
     document.addEventListener('pointerdown', outside)
     document.addEventListener('keydown', key)
@@ -149,15 +151,17 @@ function RunSummary({ run, step, busy, onDecide }: {
 
 export default function App() {
   const workflow = useWorkflow()
+  const { username, logout, loggingOut } = useAuth()
   const [theme, setTheme] = useState<Theme>(initialTheme)
   const [leftCollapsed, setLeftCollapsed] = useState(() => readSetting('sidebar') === 'closed')
   const [rightCollapsed, setRightCollapsed] = useState(() => readSetting('inspector') === 'closed')
-  const [view, setView] = useState<'workflow' | 'executions'>('workflow')
+  const [view, setView] = useState<'workflow' | 'executions' | 'agents'>('workflow')
+  const [toast, setToast] = useState('')
   const [selected, setSelected] = useState('orchestrator')
   const [step, setStep] = useState<number | null>(null)
   const canvasHeader = useRef<HTMLDivElement>(null)
   const { run } = workflow
-  const catalogueAgents = workflow.agents.length ? workflow.agents : DEFAULT_AGENTS
+  const catalogueAgents = workflow.catalogue === 'ready' ? workflow.agents : DEFAULT_AGENTS
   // A disabled agent can still appear in a historical run.
   const agents = [...catalogueAgents]
   for (const task of run?.tasks ?? []) {
@@ -176,6 +180,17 @@ export default function App() {
   useEffect(() => { saveSetting('sidebar', leftCollapsed ? 'closed' : 'open') }, [leftCollapsed])
   useEffect(() => { saveSetting('inspector', rightCollapsed ? 'closed' : 'open') }, [rightCollapsed])
   useEffect(() => {
+    if (view === 'agents') void workflow.reloadManagedAgents()
+  }, [view, workflow.reloadManagedAgents])
+  useEffect(() => {
+    if (workflow.error) setToast(workflow.error)
+  }, [workflow.error])
+  useEffect(() => {
+    if (!toast) return
+    const timer = setTimeout(() => setToast(''), 4500)
+    return () => clearTimeout(timer)
+  }, [toast])
+  useEffect(() => {
     if (step === null) return
     const waves = [...new Set(run?.tasks.map(t => t.wave) ?? [])].sort((a, b) => a - b)
     const next = waves.find(wave => wave > step) ?? null
@@ -184,6 +199,8 @@ export default function App() {
   }, [step, run])
 
   async function execute() {
+    if (view === 'agents' && document.querySelector('.agent-form[data-dirty="true"]') &&
+      !window.confirm('Discard unsaved agent changes before executing?')) return
     const created = await workflow.execute()
     if (created) {
       setView('workflow'); setSelected('orchestrator')
@@ -198,6 +215,32 @@ export default function App() {
       setStep(null); setView('workflow'); setSelected('final'); revealCanvas()
     }
   }
+  async function rerun(id: number) {
+    const created = await workflow.rerun(id)
+    if (created) {
+      setStep(null); setView('workflow'); setSelected('orchestrator')
+      setToast('Workflow queued'); revealCanvas()
+    }
+  }
+  async function deleteRun(id: number) {
+    const deleted = await workflow.deleteRun(id)
+    if (deleted) setToast('Execution deleted')
+    return deleted
+  }
+  async function saveAgent(
+    data: Parameters<typeof workflow.saveAgent>[0], slug?: string,
+    changes?: Parameters<typeof workflow.saveAgent>[2],
+  ) {
+    const saved = await workflow.saveAgent(data, slug, changes)
+    if (saved) setToast(slug ? 'Agent updated' : 'Agent created')
+    return saved
+  }
+  function changeView(next: typeof view) {
+    if (next === view) return
+    if (view === 'agents' && document.querySelector('.agent-form[data-dirty="true"]') &&
+      !window.confirm('Discard unsaved agent changes?')) return
+    setView(next)
+  }
   function revealCanvas() {
     if (window.matchMedia('(max-width: 760px)').matches) {
       requestAnimationFrame(() => canvasHeader.current?.scrollIntoView({
@@ -210,29 +253,56 @@ export default function App() {
     setSelected(id); setView('workflow')
     if (rightCollapsed) setRightCollapsed(false)
   }
+  useEffect(() => {
+    function keydown(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.repeat) return
+      if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+        event.preventDefault()
+        if (!workflow.busy && !workflow.loading && workflow.catalogue === 'ready' &&
+          workflow.agents.some(a => a.slug === 'orchestrator') && step === null) {
+          void execute()
+        }
+      } else if (event.key === 'Escape' && view === 'workflow') {
+        if (!rightCollapsed) setRightCollapsed(true)
+        else if (!leftCollapsed) setLeftCollapsed(true)
+      }
+    }
+    window.addEventListener('keydown', keydown)
+    return () => window.removeEventListener('keydown', keydown)
+  })
   const connected = workflow.catalogue === 'ready'
   const seeded = connected && workflow.agents.length > 0
+  const readyToExecute = connected && workflow.agents.some(agent => agent.slug === 'orchestrator')
   return <div className="app-shell" data-left={leftCollapsed ? 'closed' : 'open'} data-right={rightCollapsed ? 'closed' : 'open'}>
     <header className="topbar">
       <div className="brand"><BrandMark /><span>Hivora</span></div>
       <div className="breadcrumbs" aria-label="Breadcrumb"><span>Workflows</span><Icon name="chevron-right" size={15} /><strong>AI Agent Swarm</strong></div>
       <div className="top-actions">
         <ThemePicker theme={theme} setTheme={setTheme} />
-        <button className="execute-button" type="button" onClick={() => void execute()} disabled={workflow.busy || step !== null || workflow.loading}>
-          <Icon name="play" size={16} /><span>{workflow.busy ? 'Executing…' : 'Execute Workflow'}</span>
+        <button className="header-button sign-out" type="button" title={`Signed in as ${username}`} onClick={() => {
+          if (view !== 'agents' || !document.querySelector('.agent-form[data-dirty="true"]') ||
+            window.confirm('Discard unsaved agent changes and sign out?')) void logout()
+        }} disabled={loggingOut || workflow.busy}>
+          {loggingOut ? 'Signing out…' : 'Sign out'}
+        </button>
+        <button className="execute-button" type="button" aria-label={workflow.busy ? 'Executing workflow' : 'Execute Workflow'}
+          title="Execute workflow (Ctrl+Enter)" onClick={() => void execute()}
+          disabled={workflow.busy || step !== null || workflow.loading || !readyToExecute}>
+          <Icon name="play" size={16} /><span className="execute-label-full">{workflow.busy ? 'Executing…' : 'Execute Workflow'}</span>
+          <span className="execute-label-short" aria-hidden="true">{workflow.busy ? 'Working…' : 'Execute'}</span>
         </button>
       </div>
     </header>
     <div className="workspace-layout">
       <Sidebar agents={agents} statuses={statuses} run={run} goal={workflow.goal} setGoal={workflow.setGoal}
         selected={selected} onSelect={select} collapsed={leftCollapsed} onToggle={() => setLeftCollapsed(v => !v)}
-        view={view} onView={setView} busy={workflow.busy || step !== null} />
+        view={view} onView={changeView} busy={workflow.busy || step !== null} />
       <main className="workspace-main">
         <div className="workspace-header" ref={canvasHeader}>
           <div className="workspace-name">
-            <div className="workspace-icon"><Icon name={view === 'workflow' ? 'network' : 'history'} size={21} /></div>
-            <div><h1>{view === 'workflow' ? 'Workflow canvas' : 'Execution history'}</h1>
-              <p>{view === 'workflow' ? `${agents.length + 2} nodes · ${agents.length} agents` : 'Previous workflow runs'}</p>
+            <div className="workspace-icon"><Icon name={view === 'workflow' ? 'network' : view === 'agents' ? 'layers' : 'history'} size={21} /></div>
+            <div><h1>{view === 'workflow' ? 'Workflow canvas' : view === 'agents' ? 'Agent management' : 'Execution history'}</h1>
+              <p>{view === 'workflow' ? `${agents.length + 2} nodes · ${agents.length} agents` : view === 'agents' ? 'Manage your specialist catalogue' : 'Previous workflow runs'}</p>
             </div>
           </div>
           <div className="connection" title={seeded ? 'Agent catalogue loaded from Django' : 'Connect and seed the Django API'}>
@@ -242,6 +312,10 @@ export default function App() {
         {connected && !workflow.agents.length && <div className="error-banner" role="status"><Icon name="alert-circle" size={16} />
           <span>No agents found. Run the Django seed_agents command, then retry.</span>
           <button type="button" onClick={() => void workflow.reloadAgents()}>Retry</button>
+        </div>}
+        {seeded && !readyToExecute && <div className="error-banner" role="status"><Icon name="alert-circle" size={16} />
+          <span>Enable the Orchestrator in Agents before executing a workflow.</span>
+          <button type="button" onClick={() => changeView('agents')}>Manage agents</button>
         </div>}
         {workflow.error && <div className="error-banner" role="alert"><Icon name="alert-circle" size={16} />
           <span>{workflow.error}</span>
@@ -255,10 +329,17 @@ export default function App() {
           </div>
           <RunSummary key={run?.id ?? 'empty'} run={run} step={step} busy={workflow.busy} onDecide={workflow.decide} />
 
-        </> : <History runs={workflow.runs} loading={workflow.historyLoading} onOpen={id => void openRun(id)}
+        </> : view === 'agents' ? <AgentManager agents={workflow.managedAgents} loading={workflow.agentsLoading}
+          error={workflow.agentError} busy={workflow.busy} onRefresh={() => void workflow.reloadManagedAgents()} onSave={saveAgent} />
+          : <History runs={workflow.runs} loading={workflow.historyLoading} onOpen={id => void openRun(id)}
           onRefresh={() => void workflow.refreshHistory()} error={workflow.historyError}
-          hasMore={workflow.hasMore} onMore={() => void workflow.loadMoreHistory()} />}
+          hasMore={workflow.hasMore} onMore={() => void workflow.loadMoreHistory()}
+          search={workflow.search} onSearch={workflow.setSearch} status={workflow.statusFilter} onStatus={workflow.setStatusFilter}
+          busy={workflow.busy} onRerun={id => void rerun(id)} onDelete={deleteRun} />}
       </main>
     </div>
+    {toast && <div className="app-toast" role="status"><span>{toast}</span>
+      <button type="button" aria-label="Dismiss notification" onClick={() => setToast('')}><Icon name="x" size={15} /></button>
+    </div>}
   </div>
 }

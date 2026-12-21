@@ -1,15 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError, type Decision } from './api'
-import type { Agent, RunDetail, RunSummary } from './types'
+import type { Agent, ManagedAgent, RunDetail, RunSummary } from './types'
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : 'Something went wrong with the request.'
 }
 
 type ActiveRequest = { controller: AbortController; kind: 'open' | 'write' }
+type AgentData = Omit<ManagedAgent, 'id'>
+type AgentChanges = Partial<Omit<AgentData, 'slug'>>
 
 export function useWorkflow() {
   const [agents, setAgents] = useState<Agent[]>([])
+  const [managedAgents, setManagedAgents] = useState<ManagedAgent[]>([])
+  const [agentsLoading, setAgentsLoading] = useState(false)
+  const [agentError, setAgentError] = useState<string | null>(null)
   const [run, setRun] = useState<RunDetail | null>(null)
   const [runs, setRuns] = useState<RunSummary[]>([])
   const [goal, setGoal] = useState('Build a Django REST API for a habit tracker and review the code.')
@@ -18,10 +23,13 @@ export function useWorkflow() {
   const [catalogue, setCatalogue] = useState<'loading' | 'ready' | 'error'>('loading')
   const [hasMore, setHasMore] = useState(false)
   const [historyOffset, setHistoryOffset] = useState(0)
+  const [search, setSearch] = useState('')
+  const [statusFilter, setStatusFilter] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [historyLoading, setHistoryLoading] = useState(true)
   const [historyError, setHistoryError] = useState<string | null>(null)
   const roster = useRef<AbortController | null>(null)
+  const managed = useRef<AbortController | null>(null)
   const history = useRef<AbortController | null>(null)
   const current = useRef<ActiveRequest | null>(null)
 
@@ -32,7 +40,7 @@ export function useWorkflow() {
     setHistoryLoading(true)
     setHistoryError(null)
     try {
-      const items = await api.runs(controller.signal)
+      const items = await api.runs(controller.signal, 0, search.trim(), statusFilter)
       if (!controller.signal.aborted) {
         setRuns(items)
         setHistoryOffset(items.length)
@@ -43,7 +51,7 @@ export function useWorkflow() {
     } finally {
       if (!controller.signal.aborted) setHistoryLoading(false)
     }
-  }, [])
+  }, [search, statusFilter])
 
   async function loadMoreHistory() {
     if (historyLoading || !hasMore) return
@@ -53,7 +61,7 @@ export function useWorkflow() {
     setHistoryLoading(true)
     setHistoryError(null)
     try {
-      const items = await api.runs(controller.signal, historyOffset)
+      const items = await api.runs(controller.signal, historyOffset, search.trim(), statusFilter)
       if (!controller.signal.aborted) {
         setRuns(previous => {
           const known = new Set(previous.map(item => item.id))
@@ -87,20 +95,40 @@ export function useWorkflow() {
     }
   }, [])
 
+  const reloadManagedAgents = useCallback(async () => {
+    managed.current?.abort()
+    const controller = new AbortController()
+    managed.current = controller
+    setAgentsLoading(true)
+    setAgentError(null)
+    try {
+      const items = await api.managedAgents(controller.signal)
+      if (!controller.signal.aborted) setManagedAgents(items)
+    } catch (err) {
+      if (!controller.signal.aborted) setAgentError(message(err))
+    } finally {
+      if (!controller.signal.aborted) setAgentsLoading(false)
+    }
+  }, [])
+
   useEffect(() => {
     void reloadAgents()
-    void refreshHistory()
     return () => {
       roster.current?.abort()
-      history.current?.abort()
+      managed.current?.abort()
       current.current?.controller.abort()
     }
-  }, [refreshHistory, reloadAgents])
-
-  const activeId = run && (run.status === 'queued' || run.status === 'running') ? run.id : null
+  }, [reloadAgents])
 
   useEffect(() => {
-    // Poll queued and running jobs until they reach a terminal status.
+    history.current?.abort()
+    setHistoryLoading(true)
+    const timer = setTimeout(() => void refreshHistory(), search ? 250 : 0)
+    return () => { clearTimeout(timer); history.current?.abort() }
+  }, [refreshHistory, search])
+
+  const activeId = run && (run.status === 'queued' || run.status === 'running') ? run.id : null
+  useEffect(() => {
     if (activeId === null || busy) return
     const controller = new AbortController()
     const { signal } = controller
@@ -122,13 +150,9 @@ export function useWorkflow() {
       }
     }
     timer = setTimeout(poll, 1500)
-    return () => {
-      clearTimeout(timer)
-      controller.abort()
-    }
+    return () => { clearTimeout(timer); controller.abort() }
   }, [activeId, busy, refreshHistory])
 
-  // New selections supersede slow detail reads. Never overlap or retry writes.
   async function perform(kind: ActiveRequest['kind'], work: (signal: AbortSignal) => Promise<void>) {
     if (current.current?.kind === 'write') return false
     current.current?.controller.abort()
@@ -176,6 +200,44 @@ export function useWorkflow() {
     })
   }
 
+  async function rerun(id: number): Promise<RunDetail | null> {
+    let result: RunDetail | null = null
+    const ok = await perform('write', async signal => {
+      const created = await api.rerun(id, signal)
+      if (signal.aborted) return
+      result = created
+      setRun(created)
+      setGoal(created.goal)
+      void refreshHistory()
+    })
+    return ok ? result : null
+  }
+
+  async function deleteRun(id: number): Promise<boolean> {
+    return perform('write', async signal => {
+      await api.deleteRun(id, signal)
+      if (signal.aborted) return
+      setRun(previous => previous?.id === id ? null : previous)
+      void refreshHistory()
+    })
+  }
+
+  async function saveAgent(data: AgentData, originalSlug?: string, changes?: AgentChanges): Promise<ManagedAgent | null> {
+    let result: ManagedAgent | null = null
+    const ok = await perform('write', async signal => {
+      const { slug, ...fields } = data
+      const saved = originalSlug
+        ? await api.updateAgent(originalSlug, changes ?? fields, signal)
+        : await api.createAgent({ ...fields, slug }, signal)
+      if (signal.aborted) return
+      result = saved
+      setManagedAgents(previous => [...previous.filter(item => item.slug !== saved.slug), saved]
+        .sort((a, b) => a.sort_order - b.sort_order || a.id - b.id))
+      void reloadAgents()
+    })
+    return ok ? result : null
+  }
+
   async function decide(id: number, action: Decision): Promise<void> {
     if (!run || !run.approvals.some(item => item.id === id && item.status === 'pending')) return
     await perform('write', async signal => {
@@ -187,7 +249,6 @@ export function useWorkflow() {
           ? { ...previous, approvals: previous.approvals.map(item => item.id === id ? updated : item) }
           : previous)
       } catch (err) {
-        // Another browser may already have recorded the opposite decision.
         if (err instanceof ApiError && err.status === 409 && !signal.aborted) {
           const fresh = await api.run(run.id, signal)
           if (!signal.aborted) setRun(fresh)
@@ -198,7 +259,10 @@ export function useWorkflow() {
   }
 
   return {
-    agents, run, runs, goal, setGoal, busy, loading, catalogue, hasMore, loadMoreHistory, error, historyLoading, historyError,
-    execute, openRun, refreshHistory, reloadAgents, decide, clearError: () => setError(null),
+    agents, managedAgents, agentsLoading, agentError, reloadManagedAgents, saveAgent,
+    run, runs, goal, setGoal, busy, loading, catalogue, hasMore, loadMoreHistory, error,
+    historyLoading, historyError, search, setSearch, statusFilter, setStatusFilter,
+    execute, openRun, rerun, deleteRun, refreshHistory, reloadAgents, decide,
+    clearError: () => setError(null),
   }
 }
