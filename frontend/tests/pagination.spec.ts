@@ -14,6 +14,6 @@ test('execution history loads the next page', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'Executions', exact: true }).click()
   await page.getByRole('button', { name: 'Load more' }).click()
-  await expect(page.getByRole('button', { name: /#49 Previous goal/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Open run 49', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Load more' })).toBeHidden()
 })

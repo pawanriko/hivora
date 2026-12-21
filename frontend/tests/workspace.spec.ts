@@ -9,7 +9,7 @@ const execute = (page: Page) => button(page, 'Execute Workflow')
 async function openSavedRun(page: Page) {
   await page.goto('/')
   await button(page, 'Executions').click()
-  await page.getByRole('button', { name: /#17 Build a Django project/ }).click()
+  await page.getByRole('button', { name: 'Open run 17', exact: true }).click()
   await expect(button(page, 'Approve')).toBeVisible()
 }
 
@@ -113,7 +113,7 @@ test('invalid run detail cannot create an approval from another run', async ({ p
   } }))
   await page.goto('/')
   await button(page, 'Executions').click()
-  await page.getByRole('button', { name: /#17 Build a Django project/ }).click()
+  await page.getByRole('button', { name: 'Open run 17', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('Unexpected API response')
   await expect(button(page, 'Approve')).toBeHidden()
   expect(posts).toEqual([])

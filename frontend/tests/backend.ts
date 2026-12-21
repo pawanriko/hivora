@@ -36,7 +36,7 @@ function codeRun(): RunDetail {
   }
 }
 
-// One isolated Phase 1 run per browser context. List responses intentionally
+// One isolated completed run per browser context. List responses intentionally
 // omit tasks and approvals, forcing the client to fetch the detail endpoint.
 export async function mockBackend(page: Page) {
   const run = codeRun()
@@ -45,6 +45,9 @@ export async function mockBackend(page: Page) {
     const req = route.request()
     const path = new URL(req.url()).pathname
     if (req.method() === 'GET') {
+      if (path === '/api/auth/session/') return route.fulfill({ json: {
+        authenticated: true, username: 'owner', csrfToken: 'test-session-token',
+      } })
       if (path === '/api/agents/') return route.fulfill({ json: agents })
       if (path === '/api/runs/') return route.fulfill({ json: [summary] })
       if (path === '/api/runs/17/') return route.fulfill({ json: run })

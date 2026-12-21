@@ -1,0 +1,87 @@
+import { randomUUID } from 'node:crypto'
+import { expect, test } from '@playwright/test'
+import { mockBackend } from './backend'
+
+test('session gate blocks workspace reads until sign in and rotates the token on logout', async ({ page }) => {
+  await mockBackend(page)
+  const password = randomUUID()
+  const writes: string[] = []
+  const reads: string[] = []
+  await page.route('**/api/**', route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    const anonymous = { authenticated: false, username: null, csrfToken: 'initial' }
+    if (path === '/api/auth/session/') return route.fulfill({ json: anonymous })
+    if (path === '/api/auth/login/' || path === '/api/auth/logout/') {
+      writes.push(path + ':' + request.headers()['x-csrftoken'])
+      if (path === '/api/auth/logout/') return route.fulfill({ json: anonymous })
+      const form = request.postDataJSON()
+      if (form.username !== 'owner' || form.password !== password) {
+        return route.fulfill({ status: 401, json: { detail: 'Invalid credentials.' } })
+      }
+      return route.fulfill({ json: { authenticated: true, username: 'owner', csrfToken: 'rotated' } })
+    }
+    reads.push(path)
+    return route.fallback()
+  })
+  await page.goto('/')
+  const login = page.getByRole('button', { name: 'Sign in', exact: true })
+  await page.getByLabel('Username').fill('owner')
+  await page.getByLabel('Password').fill(randomUUID())
+  await login.click()
+  await expect(page.getByRole('alert')).toContainText(/incorrect|invalid/i)
+  await expect(page.locator('[data-node]')).toHaveCount(0)
+  expect(reads).toEqual([])
+  await page.getByLabel('Password').fill(password)
+  await login.click()
+  await expect(page.locator('[data-node="orchestrator"]')).toBeVisible()
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  await expect(login).toBeVisible()
+  await expect(page.locator('[data-node]')).toHaveCount(0)
+  expect(writes).toEqual(['/api/auth/login/:initial', '/api/auth/login/:initial', '/api/auth/logout/:rotated'])
+  const storage = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))
+  expect(storage).not.toContain(password)
+  expect(storage).not.toContain('rotated')
+})
+
+test('expired session removes private data and does not replay a refused write', async ({ page }) => {
+  await mockBackend(page)
+  let attempts = 0
+  await page.route('**/api/runs/', route => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    attempts++
+    return route.fulfill({ status: 403, json: { detail: 'Expired session.' } })
+  })
+  await page.goto('/')
+  await page.getByRole('textbox', { name: 'Goal' }).fill('Write revision notes')
+  await page.getByRole('button', { name: 'Execute Workflow', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible()
+  await expect(page.locator('[data-node]')).toHaveCount(0)
+  expect(attempts).toBe(1)
+})
+
+test('session retry restores a signed-in workspace after a connection error', async ({ page }) => {
+  await mockBackend(page)
+  await page.route('**/api/auth/session/', route => route.abort('failed'))
+  await page.goto('/')
+  const retry = page.getByRole('button', { name: 'Retry', exact: true })
+  await expect(retry).toBeVisible()
+  await expect(page.locator('[data-node]')).toHaveCount(0)
+  await page.unroute('**/api/auth/session/')
+  await retry.click()
+  await expect(page.locator('[data-node="orchestrator"]')).toBeVisible()
+})
+
+test('an unconfirmed logout rechecks the session without resubmitting', async ({ page }) => {
+  await mockBackend(page)
+  let attempts = 0
+  await page.route('**/api/auth/logout/', route => {
+    attempts++
+    return route.abort('failed')
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  await expect(page.getByRole('alert')).toContainText('You are still signed in')
+  await expect(page.locator('[data-node="orchestrator"]')).toBeVisible()
+  expect(attempts).toBe(1)
+})
