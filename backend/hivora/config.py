@@ -11,12 +11,17 @@ def is_true(value):
 def database_config(url, base_dir, *, hosted=False):
     url = url.strip()
     if not url and not hosted:
-        return {"ENGINE": "django.db.backends.sqlite3", "NAME": base_dir / "db.sqlite3"}
+        return {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": base_dir / "db.sqlite3",
+            "OPTIONS": {"transaction_mode": "IMMEDIATE", "timeout": 20},
+        }
     try:
         db = dj_database_url.parse(url)
     except ValueError:
         raise ImproperlyConfigured("Invalid DATABASE_URL.") from None
     if db["ENGINE"] == "django.db.backends.sqlite3" and not hosted:
+        db.setdefault("OPTIONS", {}).update(transaction_mode="IMMEDIATE", timeout=20)
         return db
     if db["ENGINE"] != "django.db.backends.postgresql" or not db["NAME"]:
         raise ImproperlyConfigured(
