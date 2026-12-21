@@ -1,0 +1,283 @@
+"""Database-backed single-run queue with renewable, fenced worker ownership."""
+
+import logging
+import threading
+import time
+import uuid
+from contextlib import contextmanager
+from datetime import timedelta
+
+from django.db import (
+    IntegrityError,
+    OperationalError,
+    close_old_connections,
+    transaction,
+)
+from django.utils import timezone
+
+from .llm import clean_text
+from .models import Agent, ApprovalItem, Run, Task
+from .routing import approval_actions, route
+
+log = logging.getLogger(__name__)
+ACTIVE = "active"
+LEASE_SECONDS = 120
+HEARTBEAT_SECONDS = 20
+POLL_SECONDS = 2
+_worker_lock = threading.Lock()
+_worker = None
+
+
+class AgentsUnavailable(Exception):
+    """A required agent is not enabled."""
+
+
+class UnsafeGoal(Exception):
+    """The goal contains configured credentials or invalid text."""
+
+
+class LostLease(Exception):
+    """This worker no longer owns the run."""
+
+
+def enqueue_run(goal):
+    if clean_text(goal) != goal:
+        raise UnsafeGoal("Remove credentials or invalid characters from the goal.")
+    required = {"orchestrator"}
+    routed = {"code-builder", "game-dev"}.intersection(route(goal))
+    required.update(routed)
+    if routed:
+        required.add("code-reviewer")
+    enabled = set(
+        Agent.objects.filter(enabled=True, slug__in=required).values_list(
+            "slug", flat=True
+        )
+    )
+    if missing := required - enabled:
+        raise AgentsUnavailable("Unavailable agents: " + ", ".join(sorted(missing)))
+    with transaction.atomic():
+        run = Run.objects.create(goal=goal, status=Run.Status.QUEUED)
+        transaction.on_commit(kick_worker)
+    return run
+
+
+def _record_requested_actions(run_id, goal):
+    # Preserve explicit action requests even when the model or worker fails.
+    ApprovalItem.objects.bulk_create(
+        [
+            ApprovalItem(run_id=run_id, action=action)
+            for action in approval_actions(goal)[1:]
+        ]
+    )
+
+
+def reap_expired():
+    """Fail abandoned runs. Never silently replay partially completed work."""
+    now = timezone.now()
+    with transaction.atomic():
+        abandoned = list(
+            Run.objects.select_for_update()
+            .filter(active_key=ACTIVE, lease_expires_at__lte=now)
+            .values_list("pk", "goal")
+        )
+        for pk, goal in abandoned:
+            changed = Run.objects.filter(
+                pk=pk, active_key=ACTIVE, lease_expires_at__lte=now
+            ).update(
+                status=Run.Status.FAILED,
+                active_key=None,
+                worker_token=None,
+                lease_expires_at=None,
+                finished_at=now,
+                final_result="Run stopped after its worker lease expired. Start a new run to retry.",
+            )
+            if changed:
+                _record_requested_actions(pk, goal)
+                Task.objects.filter(run_id=pk, status=Task.Status.WORKING).update(
+                    status=Task.Status.FAILED,
+                    finished_at=now,
+                    output="Worker lease expired before this task completed.",
+                )
+                Task.objects.filter(run_id=pk, status=Task.Status.PENDING).update(
+                    status=Task.Status.SKIPPED,
+                    finished_at=now,
+                )
+
+
+def claim_next():
+    """Claim the oldest queued run, or return None when another worker owns it."""
+    reap_expired()
+    try:
+        with transaction.atomic():
+            if Run.objects.filter(active_key=ACTIVE).exists():
+                return None
+            pk = (
+                Run.objects.filter(status=Run.Status.QUEUED, active_key__isnull=True)
+                .order_by("created_at", "pk")
+                .values_list("pk", flat=True)
+                .first()
+            )
+            if pk is None:
+                return None
+            token = uuid.uuid4()
+            changed = Run.objects.filter(
+                pk=pk, status=Run.Status.QUEUED, active_key__isnull=True
+            ).update(
+                status=Run.Status.RUNNING,
+                active_key=ACTIVE,
+                worker_token=token,
+                lease_expires_at=timezone.now() + timedelta(seconds=LEASE_SECONDS),
+            )
+            return (pk, token) if changed else None
+    except IntegrityError:
+        # The unique active_key lets only one concurrent claimant win.
+        return None
+
+
+@contextmanager
+def owned_run(run_id, token):
+    """Fence short database writes against expired or superseded workers."""
+    with transaction.atomic():
+        try:
+            run = Run.objects.select_for_update().get(
+                pk=run_id,
+                status=Run.Status.RUNNING,
+                active_key=ACTIVE,
+                worker_token=token,
+                lease_expires_at__gt=timezone.now(),
+            )
+        except Run.DoesNotExist:
+            raise LostLease("Worker no longer owns the run.") from None
+        yield run
+
+
+def _heartbeat(run_id, token, stop):
+    close_old_connections()
+    try:
+        while not stop.wait(HEARTBEAT_SECONDS):
+            try:
+                now = timezone.now()
+                updated = Run.objects.filter(
+                    pk=run_id,
+                    status=Run.Status.RUNNING,
+                    active_key=ACTIVE,
+                    worker_token=token,
+                    lease_expires_at__gt=now,
+                ).update(lease_expires_at=now + timedelta(seconds=LEASE_SECONDS))
+                if not updated:
+                    return
+            except OperationalError:
+                log.warning("Could not renew run %s lease", run_id)
+                close_old_connections()
+    finally:
+        close_old_connections()
+
+
+def _fail_run(run_id, token, message):
+    try:
+        with owned_run(run_id, token) as run:
+            now = timezone.now()
+            run.status = Run.Status.FAILED
+            run.final_result = message
+            run.finished_at = now
+            run.active_key = run.worker_token = run.lease_expires_at = None
+            run.save(
+                update_fields=[
+                    "status",
+                    "final_result",
+                    "finished_at",
+                    "active_key",
+                    "worker_token",
+                    "lease_expires_at",
+                ]
+            )
+            _record_requested_actions(run.pk, run.goal)
+            run.tasks.filter(status=Task.Status.WORKING).update(
+                status=Task.Status.FAILED,
+                finished_at=now,
+            )
+            run.tasks.filter(status=Task.Status.PENDING).update(
+                status=Task.Status.SKIPPED,
+                finished_at=now,
+            )
+    except LostLease:
+        pass
+
+
+def _work():
+    from .executor import execute_run
+    from .llm import LLMError
+    from .planning import PlanningError
+
+    global _worker
+    failures = 0
+    try:
+        while True:
+            close_old_connections()
+            try:
+                claim = claim_next()
+                failures = 0
+                if claim is None:
+                    # Synchronize the final check with kick_worker to avoid a lost wake-up.
+                    with _worker_lock:
+                        if not Run.objects.filter(
+                            status__in=(Run.Status.QUEUED, Run.Status.RUNNING)
+                        ).exists():
+                            _worker = None
+                            return
+                    time.sleep(POLL_SECONDS)
+                    continue
+                run_id, token = claim
+                stop = threading.Event()
+                heartbeat = threading.Thread(
+                    target=_heartbeat,
+                    args=(run_id, token, stop),
+                    daemon=True,
+                    name="hivora-lease",
+                )
+                heartbeat.start()
+                try:
+                    execute_run(run_id, token)
+                except LostLease:
+                    log.warning("Run %s lost its worker lease", run_id)
+                except (LLMError, PlanningError) as exc:
+                    log.error("Run %s failed (%s)", run_id, type(exc).__name__)
+                    message = str(exc)
+                    if isinstance(exc, LLMError) and not message.startswith(
+                        (
+                            "All providers unavailable (",
+                            "Prompt exceeds the configured size limit.",
+                        )
+                    ):
+                        message = "Model request failed. Check provider configuration and rate limits."
+                    _fail_run(run_id, token, clean_text(message)[:1000])
+                except Exception as exc:
+                    # Exception text can contain request data. Only log the type.
+                    log.error("Run %s failed (%s)", run_id, type(exc).__name__)
+                    _fail_run(
+                        run_id,
+                        token,
+                        "Run failed. Check server configuration and try again.",
+                    )
+                finally:
+                    stop.set()
+                    heartbeat.join(timeout=2)
+            except OperationalError:
+                failures += 1
+                log.warning("Run queue database unavailable")
+                if failures >= 5:
+                    return
+                time.sleep(POLL_SECONDS)
+    finally:
+        close_old_connections()
+        with _worker_lock:
+            if _worker is threading.current_thread():
+                _worker = None
+
+
+def kick_worker():
+    global _worker
+    with _worker_lock:
+        if _worker is None or not _worker.is_alive():
+            _worker = threading.Thread(target=_work, name="hivora-worker", daemon=True)
+            _worker.start()

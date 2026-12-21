@@ -1,3 +1,4 @@
+from django.db import transaction
 from django.db.models import Prefetch
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, serializers, status
@@ -6,7 +7,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import Agent, ApprovalItem, Run, Task
-from .orchestration import AgentsUnavailable, create_run
+from .queue import AgentsUnavailable, UnsafeGoal, enqueue_run, kick_worker
 from .serializers import (
     AgentSerializer,
     ApprovalSerializer,
@@ -46,6 +47,12 @@ class RunDetail(generics.RetrieveAPIView):
     serializer_class = RunDetailSerializer
     queryset = detailed_runs()
 
+    def retrieve(self, request, *args, **kwargs):
+        response = super().retrieve(request, *args, **kwargs)
+        if response.data["status"] in (Run.Status.QUEUED, Run.Status.RUNNING):
+            kick_worker()
+        return response
+
 
 class RunPage(serializers.Serializer):
     limit = serializers.IntegerField(default=50, min_value=1, max_value=100)
@@ -65,15 +72,18 @@ class RunList(APIView):
         payload = RunInputSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         try:
-            run = create_run(payload.validated_data["goal"])
+            # Capture the queued snapshot before the worker starts on commit.
+            with transaction.atomic():
+                run = enqueue_run(payload.validated_data["goal"])
+                result = detailed_runs().get(pk=run.pk)
+                data = RunDetailSerializer(result).data
+        except UnsafeGoal as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         except AgentsUnavailable as exc:
             return Response(
                 {"detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE
             )
-        result = detailed_runs().get(pk=run.pk)
-        return Response(
-            RunDetailSerializer(result).data, status=status.HTTP_201_CREATED
-        )
+        return Response(data, status=status.HTTP_201_CREATED)
 
 
 class DecideApproval(APIView):

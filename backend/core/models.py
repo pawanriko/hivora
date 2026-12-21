@@ -32,6 +32,12 @@ class Run(models.Model):
     final_result = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     finished_at = models.DateTimeField(null=True, blank=True)
+    # A unique non-null value serializes claims across database connections.
+    active_key = models.CharField(
+        max_length=16, unique=True, null=True, blank=True, editable=False
+    )
+    worker_token = models.UUIDField(null=True, blank=True, editable=False)
+    lease_expires_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     class Meta:
         ordering = ("-created_at", "-pk")
