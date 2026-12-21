@@ -5,11 +5,25 @@ from .audit import AuditList
 from .automation_chat import AutomationChat
 from .live_views import RunEvents, RunExport
 from .models import ApprovalItem
+from .onboarding_views import (
+    ConnectorDetail,
+    ConnectorList,
+    ConnectorTest,
+    ProfileView,
+    ProviderConnectionDetail,
+    ProviderConnectionList,
+)
 from .smoke_views import ProviderSmokeView
 
 app_name = "core"
 urlpatterns = [
     path("health/", views.HealthView.as_view(), name="health"),
+    path("profile/", ProfileView.as_view(), name="profile"),
+    path("provider-connections/", ProviderConnectionList.as_view(), name="provider-connection-list"),
+    path("provider-connections/<int:pk>/", ProviderConnectionDetail.as_view(), name="provider-connection-detail"),
+    path("connectors/", ConnectorList.as_view(), name="connector-list"),
+    path("connectors/<int:pk>/", ConnectorDetail.as_view(), name="connector-detail"),
+    path("connectors/<int:pk>/test/", ConnectorTest.as_view(), name="connector-test"),
     path("audit/", AuditList.as_view(), name="audit-list"),
     path("providers/smoke/", ProviderSmokeView.as_view(), name="provider-smoke"),
     path("automation-chat/", AutomationChat.as_view(), name="automation-chat"),
