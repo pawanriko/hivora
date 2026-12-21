@@ -1,16 +1,39 @@
+"""Every protected route checks the explicitly configured owner."""
+
 from django.conf import settings
-from rest_framework.permissions import SAFE_METHODS, BasePermission
+from django.contrib.auth.backends import ModelBackend
+from django.utils.cache import add_never_cache_headers
+from rest_framework.permissions import BasePermission
 
 
-class DemoOrStaff(BasePermission):
+def is_owner(user):
+    return bool(
+        settings.HIVORA_OWNER_USERNAME
+        and user.is_authenticated
+        and user.is_active
+        and (user.is_staff or user.is_superuser)
+        and user.get_username() == settings.HIVORA_OWNER_USERNAME
+    )
+
+
+class OwnerBackend(ModelBackend):
+    def user_can_authenticate(self, user):
+        # Applies to both login and reloading a saved Django session.
+        return is_owner(user)
+
+
+class IsOwner(BasePermission):
     def has_permission(self, request, view):
-        if settings.STAFF_API:
-            return request.user.is_staff
-        # A simple cross-origin form POST can reach a decision endpoint even
-        # when CORS blocks the response. Reject that write at the server.
-        origin = request.headers.get("Origin")
-        if request.method in SAFE_METHODS or origin in settings.CORS_ALLOWED_ORIGINS:
-            return True
-        if origin is None:
-            return request.headers.get("Sec-Fetch-Site") != "cross-site"
-        return origin == f"{request.scheme}://{request.get_host()}"
+        return is_owner(request.user)
+
+
+def private_responses(get_response):
+    """Prevent cached workspace data from reappearing after logout."""
+
+    def middleware(request):
+        response = get_response(request)
+        if request.path_info.startswith(("/api/", "/admin/")):
+            add_never_cache_headers(response)
+        return response
+
+    return middleware

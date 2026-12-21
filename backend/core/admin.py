@@ -1,17 +1,11 @@
 from django.contrib import admin
+from django.contrib.auth.models import Group, User
 
 from .models import Agent, ApprovalItem, Run, Task
 
-
-@admin.register(Agent)
-class AgentAdmin(admin.ModelAdmin):
-    list_display = ("name", "slug", "model", "enabled", "sort_order")
-    list_filter = ("enabled", "model")
-    search_fields = ("name", "slug", "role")
-    list_editable = ("enabled", "sort_order")
-
-    def get_readonly_fields(self, request, obj=None):
-        return ("slug",) if obj else ()
+# No account-management or alternate agent-editing path. Mutations go
+# through the same validation and review rules as the workspace.
+admin.site.unregister([User, Group])
 
 
 class HistoryAdmin(admin.ModelAdmin):
@@ -25,6 +19,13 @@ class HistoryAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+
+@admin.register(Agent)
+class AgentAdmin(HistoryAdmin):
+    list_display = ("name", "slug", "model", "enabled", "sort_order")
+    list_filter = ("enabled", "model")
+    search_fields = ("name", "slug", "role")
 
 
 @admin.register(Run)

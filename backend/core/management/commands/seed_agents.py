@@ -8,8 +8,20 @@ from core.models import Agent
 class Command(BaseCommand):
     help = "Refresh built-in agents while preserving enabled flags and model choices."
 
+    def add_arguments(self, parser):
+        parser.add_argument(
+            "--create-only", action="store_true", help="Preserve every existing agent."
+        )
+
     @transaction.atomic
     def handle(self, *args, **options):
+        create_only = options["create_only"]
+        upsert = (
+            Agent.objects.get_or_create
+            if create_only
+            else Agent.objects.update_or_create
+        )
+        existing = "preserved" if create_only else "refreshed"
         created_count = 0
         for position, definition in enumerate(AGENTS, start=1):
             defaults = definition.copy()
@@ -18,10 +30,10 @@ class Command(BaseCommand):
             if not 150 <= len(prompt.split()) <= 250:
                 raise CommandError(f"{slug} prompt must contain 150–250 words.")
             defaults.update(system_prompt=prompt, sort_order=position)
-            _, created = Agent.objects.update_or_create(slug=slug, defaults=defaults)
+            _, created = upsert(slug=slug, defaults=defaults)
             created_count += int(created)
 
         return self.style.SUCCESS(
             f"Seeded {len(AGENTS)} agents ({created_count} new, "
-            f"{len(AGENTS) - created_count} refreshed)."
+            f"{len(AGENTS) - created_count} {existing})."
         )
