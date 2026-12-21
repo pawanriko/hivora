@@ -118,6 +118,7 @@ The backend accepts `openai/gpt-oss-120b` and `gemini-3.8-flash` as alternative 
 - Open **Agents** to edit prompts, models and enabled flags or add a custom agent. Built-in slugs remain stable. Disabled agents stay visible in historical runs.
 - Open **Providers** to run an explicit one-shot diagnostic on Groq, Gemini or OpenRouter.
 - Open **Automations** to create/edit/delete saved workflows (name, goal, ordered agent steps, provider/model, manual/hourly/daily/weekly trigger, enabled) and run them now. Scheduled automations fire when the service is awake; on free hosting that may be after the exact time. `python manage.py run_due_automations` enqueues due ones. Open **Audit log** for recent recorded actions.
+- Open **Chat** to describe work in plain English/Hinglish ("Roz tech news ka summary banao, naam Daily Tech rakho") and get an automation created, then keep chatting to edit it (rename, trigger, band/chalu, agent add/remove, new goal) or pick an existing automation to edit. With a provider key configured the Groq → Gemini → OpenRouter chain parses the instruction; without one a deterministic local keyword parser does, and every reply is labelled with the mode used. Unclear instructions get a clarifying question instead of a guess. Paid models and credential-looking text are rejected.
 - Inspect task outputs and token counts, download the selected run as JSON or Markdown, and record approval decisions. **Esc** closes open menus or panels.
 
 The Django admin at `/admin/` provides read-only inspection for the owner. Use the workspace to manage agents and history. For a local password reset, run `python manage.py changepassword <owner-username>` in the activated backend environment. Existing owner credentials and edited prompts are preserved on redeploy.
@@ -170,6 +171,10 @@ All endpoints require the owner session except the health and session bootstrap 
 | GET | `/api/runs/{id}/events/?cursor={cursor}` (omit cursor for initial snapshot) |
 | GET | `/api/runs/{id}/export/?format=json\|md` |
 | POST | `/api/providers/smoke/` (JSON body: provider = auto, groq or gemini) |
+| GET, POST | `/api/automations/` |
+| GET, PATCH, DELETE | `/api/automations/{id}/` |
+| POST | `/api/automations/{id}/run/` |
+| POST | `/api/automation-chat/` (JSON body: `message`, optional `automation_id` to edit; returns `reply`, `mode` = provider/local-parser, `action` = created/updated/clarify, `automation`, `changes`) |
 | GET | `/api/audit/?limit=50&offset=0` |
 | POST | `/api/approvals/{id}/approve/`, `/api/approvals/{id}/reject/` |
 
