@@ -1,10 +1,12 @@
 from io import StringIO
+from unittest.mock import patch
 
 from django.core.management import call_command
 from django.test import override_settings
-from rest_framework.test import APITestCase
+from rest_framework.test import APITestCase, APITransactionTestCase
 
 from core.models import Agent, ApprovalItem, Run, Task
+from core.queue import claim_next
 
 
 @override_settings(STAFF_API=False)
@@ -44,6 +46,10 @@ class RunTests(APITestCase):
     def setUpTestData(cls):
         call_command("seed_agents", stdout=StringIO())
 
+    def setUp(self):
+        self.kick = self.enterContext(patch("core.queue.kick_worker"))
+        self.enterContext(patch("core.views.kick_worker"))
+
     def create_run(self, goal):
         response = self.client.post("/api/runs/", {"goal": goal}, format="json")
         self.assertEqual(response.status_code, 201, response.content)
@@ -64,68 +70,35 @@ class RunTests(APITestCase):
         self.assertNotIn("system_prompt", detail.json())
         self.assertEqual(self.client.get("/api/agents/researcher/").status_code, 404)
 
-    def test_code_goal_has_ordered_work_review_and_pending_approval(self):
-        data = self.create_run("Build a Django REST API with React")
-        self.assertEqual(data["status"], "done")
-        self.assertTrue(data["final_result"].strip())
-        tasks = data["tasks"]
-        self.assertEqual(tasks[0]["agent"]["slug"], "orchestrator")
-        waves = {task["agent"]["slug"]: task["wave"] for task in tasks}
-        self.assertLess(waves["code-builder"], waves["code-reviewer"])
-        for task in tasks:
-            self.assertEqual(task["status"], "done")
-            self.assertTrue(task["output"].strip())
-            self.assertNotIn("system_prompt", task["agent"])
-        self.assertTrue(data["approvals"])
-        for item in data["approvals"]:
-            self.assertEqual(item["status"], "pending")
-            self.assertTrue(item["action"].strip())
-
-        run = Run.objects.get(pk=data["id"])
-        self.assertLessEqual(run.created_at, run.finished_at)
-        for task in run.tasks.all():
-            self.assertLessEqual(run.created_at, task.started_at)
-            self.assertLessEqual(task.started_at, task.finished_at)
-            self.assertLessEqual(task.finished_at, run.finished_at)
-
-    def test_exam_goal_routes_to_coach_without_code_work(self):
-        data = self.create_run("Prepare BCA exam notes and PYQs for DBMS and Python")
-        slugs = {task["agent"]["slug"] for task in data["tasks"]}
-        self.assertIn("exam-coach", slugs)
-        self.assertNotIn("code-builder", slugs)
-
-    def test_parallel_specialists_then_review_and_separate_release_decisions(self):
-        data = self.create_run("Design a UI, write React code, push and deploy it")
-        waves = {task["agent"]["slug"]: task["wave"] for task in data["tasks"]}
-        self.assertEqual(waves["ui-designer"], waves["code-builder"])
-        self.assertLess(waves["code-builder"], waves["code-reviewer"])
-        actions = [item["action"].lower() for item in data["approvals"]]
-        self.assertTrue(
-            any("push" in action and "deploy" not in action for action in actions)
-        )
-        self.assertTrue(
-            any("deploy" in action and "push" not in action for action in actions)
-        )
-        self.assertTrue(all(item["status"] == "pending" for item in data["approvals"]))
-        self.assertIn("mock", data["final_result"].lower())
-
-    def test_substrings_do_not_trigger_unrelated_agents(self):
-        data = self.create_run("Research an example of a quick reaction")
-        slugs = {task["agent"]["slug"] for task in data["tasks"]}
-        self.assertEqual(slugs, {"orchestrator", "researcher"})
-
-    def test_remaining_specialist_routes(self):
-        for goal, expected in (
-            ("Create an Android game", {"game-dev", "code-reviewer"}),
-            ("Analyze AdLens ad creatives", {"adlens-analyst"}),
-            ("Design a UI mockup", {"ui-designer"}),
-            ("Research free hosting options and cite sources", {"researcher"}),
-            ("Build a BCA exam app", {"exam-coach", "code-builder", "code-reviewer"}),
+    def test_post_returns_queued_snapshot_and_defers_provider_calls(self):
+        with (
+            patch("core.llm.chat") as provider,
+            self.captureOnCommitCallbacks(execute=True),
         ):
-            with self.subTest(goal=goal):
-                data = self.create_run(goal)
-                slugs = {task["agent"]["slug"] for task in data["tasks"]}
-                self.assertTrue(expected <= slugs, slugs)
+            data = self.create_run("  Build a Django REST API with React  ")
+        self.assertEqual(data["status"], "queued")
+        self.assertEqual(data["goal"], "Build a Django REST API with React")
+        self.assertIsNone(data["finished_at"])
+        self.assertEqual(data["final_result"], "")
+        self.assertEqual(data["tasks"], [])
+        self.assertEqual(data["approvals"], [])
+        provider.assert_not_called()
+        self.kick.assert_called()
+        for key in ("active_key", "worker_token", "lease_expires_at"):
+            self.assertNotIn(key, data)
+
+    def test_missing_orchestrator_or_code_reviewer_prevents_enqueue(self):
+        for slug in ("orchestrator", "code-reviewer"):
+            with self.subTest(slug=slug):
+                agent = Agent.objects.filter(slug=slug)
+                agent.update(enabled=False)
+                response = self.client.post(
+                    "/api/runs/", {"goal": "Build a Django API"}, format="json"
+                )
+                self.assertEqual(response.status_code, 503)
+                self.assertFalse(Run.objects.exists())
+                agent.update(enabled=True)
+        self.kick.assert_not_called()
 
     def test_list_and_detail_keep_runs_separate(self):
         first = self.create_run("Build a Django API")
@@ -162,16 +135,6 @@ class RunTests(APITestCase):
         goal = "x" * 4000
         self.assertEqual(self.create_run(goal)["goal"], goal)
 
-    def test_disabled_reviewer_cannot_be_bypassed(self):
-        Agent.objects.filter(slug="code-reviewer").update(enabled=False)
-        response = self.client.post(
-            "/api/runs/", {"goal": "Build a Django app"}, format="json"
-        )
-        self.assertEqual(response.status_code, 503)
-        self.assertFalse(Run.objects.exists())
-        self.assertFalse(Task.objects.exists())
-        self.assertFalse(ApprovalItem.objects.exists())
-
     def test_unknown_resources(self):
         self.assertEqual(self.client.get("/api/agents/no-such-agent/").status_code, 404)
         self.assertEqual(self.client.get("/api/runs/404/").status_code, 404)
@@ -183,7 +146,7 @@ class RunTests(APITestCase):
 @override_settings(STAFF_API=False)
 class ApprovalTests(APITestCase):
     def setUp(self):
-        self.run = Run.objects.create(goal="Build an app")
+        self.run = Run.objects.create(goal="Build an app", status=Run.Status.DONE)
         self.item = ApprovalItem.objects.create(run=self.run, action="Push changes")
         self.url = f"/api/approvals/{self.item.pk}/"
 
@@ -207,3 +170,18 @@ class ApprovalTests(APITestCase):
             self.assertEqual(self.client.get(self.url + action + "/").status_code, 405)
         self.item.refresh_from_db()
         self.assertEqual(self.item.status, "pending")
+
+
+@override_settings(STAFF_API=False)
+class EnqueueCommitTests(APITransactionTestCase):
+    def test_immediate_worker_claim_cannot_change_creation_snapshot(self):
+        call_command("seed_agents", stdout=StringIO())
+        # A real commit invokes this synchronous claim before the view returns.
+        with patch("core.queue.kick_worker", side_effect=claim_next) as kick:
+            response = self.client.post(
+                "/api/runs/", {"goal": "Build a Django app"}, format="json"
+            )
+        kick.assert_called_once()
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["status"], "queued")
+        self.assertEqual(Run.objects.get(pk=response.json()["id"]).status, "running")

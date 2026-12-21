@@ -1,33 +1,19 @@
-from io import StringIO
-from unittest.mock import patch
-
 from django.contrib.auth import get_user_model
-from django.core.management import call_command
 from django.test import override_settings
 from rest_framework.test import APITestCase
 
-from core.models import ApprovalItem, Run, Task
-from core.orchestration import create_run
+from core.models import ApprovalItem, Run
+from core.routing import approval_actions
 
 
 @override_settings(STAFF_API=False)
 class IntegrityTests(APITestCase):
-    @classmethod
-    def setUpTestData(cls):
-        call_command("seed_agents", stdout=StringIO())
-
-    def test_write_failure_rolls_back_run_and_tasks(self):
-        with (
-            patch.object(ApprovalItem.objects, "bulk_create", side_effect=RuntimeError),
-            self.assertRaises(RuntimeError),
-        ):
-            create_run("Build a Django app")
-        self.assertFalse(Run.objects.exists())
-        self.assertFalse(Task.objects.exists())
-        self.assertFalse(ApprovalItem.objects.exists())
+    def make_approval(self):
+        run = Run.objects.create(goal="Build a Django app", status=Run.Status.DONE)
+        return ApprovalItem.objects.create(run=run, action="Accept the proposed plan")
 
     def test_invalid_approval_payload_does_not_change_status(self):
-        item = create_run("Write code").approvals.get()
+        item = self.make_approval()
         url = f"/api/approvals/{item.pk}/approve/"
         for body in (b"{", b'{"decision":"reject"}', b"null", b"[]"):
             response = self.client.post(url, body, content_type="application/json")
@@ -37,7 +23,7 @@ class IntegrityTests(APITestCase):
         self.assertEqual(self.client.post(url, {}, format="json").status_code, 200)
 
     def test_foreign_origin_cannot_write_decisions(self):
-        item = create_run("Study DBMS").approvals.get()
+        item = self.make_approval()
         url = f"/api/approvals/{item.pk}/reject/"
         response = self.client.post(url, HTTP_ORIGIN="https://untrusted.example")
         self.assertEqual(response.status_code, 403)
@@ -47,9 +33,8 @@ class IntegrityTests(APITestCase):
         self.assertEqual(response.status_code, 200)
 
     def test_negated_release_and_push_notifications_do_not_request_release(self):
-        run = create_run("Build push notifications. Do not push or deploy.")
-        self.assertEqual(run.approvals.count(), 1)
-        self.assertIn("plan", run.approvals.get().action)
+        actions = approval_actions("Build push notifications. Do not push or deploy.")
+        self.assertEqual(actions, ["Accept the proposed plan"])
 
     def test_oversized_or_malformed_request_does_not_create_run(self):
         for body in (b"{", b'{"goal":"ok"}' + b" " * 65536):
@@ -60,8 +45,7 @@ class IntegrityTests(APITestCase):
         self.assertFalse(Run.objects.exists())
 
     def test_mixed_release_request_preserves_positive_action(self):
-        run = create_run("Build my website and deploy without pushing")
-        actions = list(run.approvals.values_list("action", flat=True))
+        actions = approval_actions("Build my website and deploy without pushing")
         self.assertEqual(len(actions), 2)
         self.assertIn("deploy", actions[-1].lower())
 
