@@ -11,7 +11,7 @@ Browser · React canvas
 Django REST API ── WhiteNoise ── built React assets
        │
        ├── PostgreSQL (Neon) or local SQLite
-       │     runs, tasks, agents, approvals, sessions
+       │     runs, tasks, token receipts (aggregates), approvals, audit, sessions
        │
        └── leased background thread
               Orchestrator → specialists → reviewer → summary
@@ -77,16 +77,9 @@ Use free plans with billing disabled. If a signup requires a card or upgrade, st
 
 ## Deploy to Render and Neon
 
-1. In Neon, create a project on the **Free** plan. Open **Connect**, copy its PostgreSQL connection string and keep the TLS parameters. Store it privately. A pooled connection string is suitable for the app.
-2. Put the contents of `Hivora/` in a Git repository. The repository root should contain `render.yaml`, `build.sh` and `start.sh`. Exclude `.env`, database files, virtual environments and `node_modules`.
-3. In Render, choose **New → Blueprint**, connect the repository and review the proposed single **Free** web service. Do not select a paid plan or add a card.
-4. Supply `DATABASE_URL`, `HIVORA_OWNER_USERNAME`, `HIVORA_OWNER_PASSWORD` and at least one provider key in the environment settings. Use Render's generated `DJANGO_SECRET_KEY`. If the service already exists, set the variables before deploying.
-5. Apply the Blueprint. The build installs dependencies, builds React and collects static files. Startup migrates the database, creates missing built-in agents and bootstraps the owner. Open the HTTPS service URL and sign in.
-6. Check `/api/health/` and test a small goal. Remove `HIVORA_OWNER_PASSWORD` from Render after the first successful bootstrap. It does not reset an existing password.
+Follow [DEPLOY-CHECKLIST.md](DEPLOY-CHECKLIST.md) for the exact free-tier setup, a manual Web Service alternative, and verification steps. The repository root must contain `render.yaml`, `build.sh`, and `start.sh`. Use a Neon direct TLS connection string because startup runs migrations. Render builds static assets, then starts the single Gunicorn process after migrations, create-only agent seeding and owner bootstrap. No external deployment or account creation is performed by Hivora.
 
-For a manual Web Service, choose Python, **Free**, repository root, build command `bash build.sh`, start command `bash start.sh`, and health check path `/api/health/`. Set the same environment variables and Python/Node versions shown in `render.yaml`. Use the service's actual hostname for `ALLOWED_HOSTS` if adding custom domains. Add their HTTPS origins to `CSRF_TRUSTED_ORIGINS`.
-
-Render Free spins down after 15 minutes without inbound traffic. A cold start can take about a minute. Its filesystem is ephemeral. Render advertises 750 free instance hours per workspace per month, with separate bandwidth and build-minute quotas. Neon Free also has compute, storage and transfer limits (see the official plan link above) and scales to zero after inactivity. Groq and Gemini apply model-specific request and token quotas. A running job can be interrupted by a restart. Opening an unfinished run resumes queue processing and an expired worker lease marks an abandoned run failed. The owner can rerun it. No paid worker or persistent disk is required.
+Render Free spins down after 15 minutes without inbound traffic. A cold start can take about a minute. Its filesystem is ephemeral. Render advertises 750 free instance hours per workspace per month, with separate bandwidth and build-minute quotas. Neon Free also has compute, storage and transfer limits (see the official plan link above) and scales to zero after inactivity. Health probes query the database while the service is awake and can consume Neon compute quota. Groq and Gemini apply model-specific request and token quotas. A running job can be interrupted by a restart. Opening an unfinished run resumes queue processing and an expired worker lease marks an abandoned run failed. The owner can rerun it. No paid worker or persistent disk is required.
 
 ## Environment variables
 
@@ -117,11 +110,40 @@ The backend accepts `openai/gpt-oss-120b` and `gemini-3.8-flash` as alternative 
 - Drag nodes, pan the canvas, zoom or fit the view. The theme menu offers Dark, Light, Purple, Ocean and Sunset.
 - Open **Executions** to search or filter history, load a run, rerun it or delete a completed run.
 - Open **Agents** to edit prompts, models and enabled flags or add a custom agent. Built-in slugs remain stable. Disabled agents stay visible in historical runs.
-- Inspect task outputs and record approval decisions. **Esc** closes open menus or panels.
+- Open **Providers** to run an explicit one-shot diagnostic on Groq or Gemini. Open **Audit log** for recent recorded actions.
+- Inspect task outputs and token counts, download the selected run as JSON or Markdown, and record approval decisions. **Esc** closes open menus or panels.
 
 The Django admin at `/admin/` provides read-only inspection for the owner. Use the workspace to manage agents and history. For a local password reset, run `python manage.py changepassword <owner-username>` in the activated backend environment. Existing owner credentials and edited prompts are preserved on redeploy.
 
 The planner validates up to eight tasks, retries invalid JSON once and falls back to logged keyword routing. Code and game tasks require a later review. A failed review gets one revision. The second failure marks the run failed. Provider requests have timeouts, bounded retries and fallback. Free quotas can be exhausted during a multi-agent run.
+
+## Phase 5: live operation
+
+### Provider diagnostics
+
+In the activated backend environment:
+
+```sh
+python manage.py smoke_provider --provider auto
+python manage.py smoke_provider --provider groq
+python manage.py smoke_provider --provider gemini
+```
+
+Each invocation independently makes at most **one** request, only to the selected provider, with a fixed small prompt and a 256-token output cap. Auto selects Groq if a key is configured, otherwise Gemini; it does not retry or switch providers after a failure. The owner-only Providers panel performs the same check. The JSON report includes the provider, allowlisted model, elapsed milliseconds, prompt/completion token counts (nullable), success boolean, safe error code/message and exact upstream HTTP status when available. Error bodies, model-generated text, request headers and credentials are not returned. A configuration failure makes no request. The command exits nonzero on failure. Smoke calls consume the provider's quota; they are not attributed to workflow runs. No automatic diagnostic runs on startup.
+
+### Live updates
+
+The canvas uses owner-authenticated, bounded long polling. A cursor identifies the last run snapshot; the server responds on changes or after up to eight seconds. Only two concurrent requests may wait, leaving other request threads available. Under saturation or connection failures, the client backs off and falls back to ordinary detail polling. Updates include queued/working/finished statuses and completed task outputs, not token-by-token generation. Closing the browser does not cancel a run, but Render restarts can interrupt it.
+
+### Token accounting
+
+Groq counts come from `usage.prompt_tokens` and `usage.completion_tokens`; Gemini counts come from `usageMetadata.promptTokenCount` and `usageMetadata.candidatesTokenCount` (separately reported thoughts are not included). Hivora does not estimate counts or equate these fields with billing. Planning, repair, specialist work, reviewer retries, synthesis and reported usage on failed attempts/fallbacks contribute to task and run totals. The orchestrator accounts for planning and synthesis. If any receipt is unavailable, the relevant full count is null / **not reported**, and any reported subtotal is shown separately. Genuine zero is displayed as zero; historical runs have unknown usage. `usage_calls` counts logical invocations, not individual HTTP retries. A process crash may lose a response before the database transaction; expired runs mark affected totals unknown rather than pretending they are complete.
+
+### Audit and exports
+
+The newest-first Audit log tracks successful owner logins, run creation and terminal status, approval decisions, and agent creation/edits through Hivora. It stores event metadata, not secrets, goals, outputs or prompt text. Normal application and ORM update/delete paths are blocked; records survive run deletion. It is not a tamper-proof external ledger, and direct database administrators can still change it. Export buttons download the selected run's goal, statuses, timestamps, task instructions/outputs, approvals and nullable token totals as JSON or Markdown; Markdown fences untrusted text. Export is read-only.
+
+The public health endpoint checks database connectivity and returns readiness plus booleans for key presence, without invoking AI. HTTP 503 means the database is unavailable; provider configuration does not prove a key is valid. Use the explicit smoke check for that.
 
 ## API
 
@@ -137,6 +159,10 @@ All endpoints require the owner session except the health and session bootstrap 
 | GET, POST | `/api/runs/` (GET supports search, status, offset and limit) |
 | GET, DELETE | `/api/runs/{id}/` (delete terminal runs only) |
 | POST | `/api/runs/{id}/rerun/` |
+| GET | `/api/runs/{id}/events/?cursor={cursor}` (omit cursor for initial snapshot) |
+| GET | `/api/runs/{id}/export/?format=json\|md` |
+| POST | `/api/providers/smoke/` (JSON body: provider = auto, groq or gemini) |
+| GET | `/api/audit/?limit=50&offset=0` |
 | POST | `/api/approvals/{id}/approve/`, `/api/approvals/{id}/reject/` |
 
 ## Verification
@@ -165,6 +191,6 @@ To smoke-test the same production static URL layout locally on Linux or macOS, r
 
 ## Limits and roadmap
 
-Agents produce text from supplied context. They cannot inspect a repository, browse the web or run tests. A reviewer verdict covers the provided text. Provider costs are not measured. Approval decisions have no external effects. Login throttling is local to the process and resets on restart.
+Agents produce text from supplied context. They cannot inspect a repository, browse the web or run tests. A reviewer verdict covers the provided text. Provider-reported token counts are recorded, but monetary costs and unreported usage are not estimated. Approval decisions have no external effects. Login throttling is local to the process and resets on restart.
 
-Future work includes durable workers, streaming events, per-run token accounting, stronger audit records and a permissioned tool layer with explicit approval controls.
+Future work includes durable workers, token-level streaming, independently tamper-evident audit storage and a permissioned tool layer with explicit approval controls.
