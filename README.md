@@ -215,3 +215,15 @@ Future work includes durable workers, token-level streaming, independently tampe
 - **Sign in** offers username/password plus Continue with Google / Continue with GitHub. OAuth uses authorization code + PKCE, creates no users, and only the allowlisted owner identity (`HIVORA_OWNER_EMAIL` / `HIVORA_OWNER_GITHUB_USERNAME`) is accepted; everyone else is rejected. Buttons stay disabled with a note until the server env vars are set. Redirect URIs to register: `https://hivora.onrender.com/api/auth/oauth/google/callback/` and `https://hivora.onrender.com/api/auth/oauth/github/callback/`.
 - **Automations** are saved workflows with full create/edit/delete, ordered agent steps (empty = Orchestrator plans), provider/model choice, trigger and enabled flag. Run now executes immediately; hourly/daily/weekly fire opportunistically when the service wakes or the Automations page is opened.
 - **Mono** theme (black + grey + white), smaller zoom/theme controls, and a profile button with Sign out below it.
+
+## Phase 7 — onboarding & connectors (v0.8.0)
+
+- Animated H splash → login → name → personalization questions → provider
+  connect → guided tour (skippable, replay from the profile menu).
+- Provider connect: OpenRouter, Gemini and Groq (free) first, then
+  "Add provider" (custom name + base URL + model + key), then Codex,
+  ChatGPT, Cursor and Claude key cards. Keys are Fernet-encrypted at rest
+  (derived from `DJANGO_SECRET_KEY`), write-only via the API, shown masked.
+- Connectors page: plugins and MCP servers. HTTP MCP servers can be tested
+  live (initialize + tools/list, public addresses only). Stdio servers are
+  stored as configuration only — Hivora does not run local commands.
