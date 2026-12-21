@@ -20,7 +20,45 @@ class Agent(models.Model):
         return self.name
 
 
-class Run(models.Model):
+USAGE_FIELDS = (
+    "usage_calls",
+    "prompt_tokens",
+    "completion_tokens",
+    "known_prompt_tokens",
+    "known_completion_tokens",
+)
+
+
+class TokenUsage(models.Model):
+    """Per-direction totals are nullable. Keep the reported subtotal separately."""
+
+    usage_calls = models.PositiveIntegerField(default=0, editable=False)
+    prompt_tokens = models.PositiveBigIntegerField(null=True, editable=False)
+    completion_tokens = models.PositiveBigIntegerField(null=True, editable=False)
+    known_prompt_tokens = models.PositiveBigIntegerField(null=True, editable=False)
+    known_completion_tokens = models.PositiveBigIntegerField(null=True, editable=False)
+
+    class Meta:
+        abstract = True
+
+    def add_usage(self, receipts):
+        """Account for one logical call, possibly spanning multiple providers."""
+        for column, field in enumerate(("prompt_tokens", "completion_tokens")):
+            known_field = f"known_{field}"
+            known = getattr(self, known_field)
+            complete = self.usage_calls == 0 or getattr(self, field) is not None
+            for receipt in receipts:
+                count = receipt[column]
+                if type(count) is not int or not 0 <= count <= 2**31 - 1:
+                    complete = False
+                else:
+                    known = (known or 0) + count
+            setattr(self, known_field, known)
+            setattr(self, field, known if complete else None)
+        self.usage_calls += 1
+
+
+class Run(TokenUsage):
     class Status(models.TextChoices):
         QUEUED = "queued", "Queued"
         RUNNING = "running", "Running"
@@ -46,7 +84,7 @@ class Run(models.Model):
         return f"Run {self.pk} · {self.goal[:60]}"
 
 
-class Task(models.Model):
+class Task(TokenUsage):
     class Status(models.TextChoices):
         PENDING = "pending", "Pending"
         WORKING = "working", "Working"
@@ -88,3 +126,40 @@ class ApprovalItem(models.Model):
 
     def __str__(self):
         return f"{self.action[:80]} ({self.status})"
+
+
+class _AuditQuerySet(models.QuerySet):
+    def _immutable(self, *args, **kwargs):
+        raise ValueError("Audit entries are append-only. Insert one record at a time.")
+
+    update = delete = bulk_update = bulk_create = _immutable
+
+
+class AuditEntry(models.Model):
+    """Small, append-only records. IDs survive deletion of the original data."""
+
+    class Event(models.TextChoices):
+        LOGIN = "login", "Login"
+        RUN_CREATED = "run_created", "Run created"
+        RUN_FINISHED = "run_finished", "Run finished"
+        APPROVAL_DECIDED = "approval_decided", "Approval decided"
+        AGENT_CREATED = "agent_created", "Agent created"
+        AGENT_EDITED = "agent_edited", "Agent edited"
+
+    objects = _AuditQuerySet.as_manager()
+    event = models.CharField(max_length=24, choices=Event, editable=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    details = models.JSONField(editable=False)
+
+    class Meta:
+        base_manager_name = "objects"
+        ordering = ("-created_at", "-pk")
+        indexes = [models.Index(fields=["-created_at", "-id"], name="audit_newest")]
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding or self.pk is not None:
+            raise ValueError("Audit entries are append-only.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValueError("Audit entries are append-only.")
