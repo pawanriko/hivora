@@ -1,6 +1,7 @@
 from io import StringIO
 from unittest.mock import patch
 
+from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.test import override_settings
 from rest_framework.test import APITestCase, APITransactionTestCase
@@ -9,7 +10,7 @@ from core.models import Agent, ApprovalItem, Run, Task
 from core.queue import claim_next
 
 
-@override_settings(STAFF_API=False)
+@override_settings(HIVORA_OWNER_USERNAME="owner")
 class PublicEndpointTests(APITestCase):
     def test_health_without_seed_data(self):
         response = self.client.get("/api/health/")
@@ -31,6 +32,9 @@ class PublicEndpointTests(APITestCase):
                 self.assertEqual(response.get("Access-Control-Allow-Origin"), expected)
 
     def test_unseeded_planner_does_not_leave_partial_data(self):
+        self.client.force_login(
+            get_user_model().objects.create_user(username="owner", is_staff=True)
+        )
         response = self.client.post(
             "/api/runs/", {"goal": "Build a Django API"}, format="json"
         )
@@ -40,13 +44,16 @@ class PublicEndpointTests(APITestCase):
         self.assertFalse(ApprovalItem.objects.exists())
 
 
-@override_settings(STAFF_API=False)
+@override_settings(HIVORA_OWNER_USERNAME="owner")
 class RunTests(APITestCase):
     @classmethod
     def setUpTestData(cls):
         call_command("seed_agents", stdout=StringIO())
 
     def setUp(self):
+        self.client.force_login(
+            get_user_model().objects.create_user(username="owner", is_staff=True)
+        )
         self.kick = self.enterContext(patch("core.queue.kick_worker"))
         self.enterContext(patch("core.views.kick_worker"))
 
@@ -143,9 +150,12 @@ class RunTests(APITestCase):
         )
 
 
-@override_settings(STAFF_API=False)
+@override_settings(HIVORA_OWNER_USERNAME="owner")
 class ApprovalTests(APITestCase):
     def setUp(self):
+        self.client.force_login(
+            get_user_model().objects.create_user(username="owner", is_staff=True)
+        )
         self.run = Run.objects.create(goal="Build an app", status=Run.Status.DONE)
         self.item = ApprovalItem.objects.create(run=self.run, action="Push changes")
         self.url = f"/api/approvals/{self.item.pk}/"
@@ -172,9 +182,12 @@ class ApprovalTests(APITestCase):
         self.assertEqual(self.item.status, "pending")
 
 
-@override_settings(STAFF_API=False)
+@override_settings(HIVORA_OWNER_USERNAME="owner")
 class EnqueueCommitTests(APITransactionTestCase):
     def test_immediate_worker_claim_cannot_change_creation_snapshot(self):
+        self.client.force_login(
+            get_user_model().objects.create_user(username="owner", is_staff=True)
+        )
         call_command("seed_agents", stdout=StringIO())
         # A real commit invokes this synchronous claim before the view returns.
         with patch("core.queue.kick_worker", side_effect=claim_next) as kick:

@@ -30,7 +30,7 @@ class ConfigurationTests(SimpleTestCase):
         for value, expected in (("false", False), ("tru", False), ("TRUE", True)):
             config = read_settings(DJANGO_SECRET_KEY=key, DJANGO_DEBUG=value)
             self.assertIs(config["DEBUG"], expected)
-            self.assertFalse(config["STAFF_API"])
+            self.assertEqual(config["HIVORA_OWNER_USERNAME"], "")
 
     def test_local_sqlite_fallback_and_override(self):
         base = Path.cwd()
@@ -59,7 +59,8 @@ class ConfigurationTests(SimpleTestCase):
             ALLOWED_HOSTS="demo.example, api.example ",
             DATABASE_URL="postgresql://db.example/main?channel_binding=require",
         )
-        self.assertTrue(config["STAFF_API"])
+        self.assertTrue(config["SESSION_COOKIE_SECURE"])
+        self.assertTrue(config["CSRF_COOKIE_SECURE"])
         self.assertFalse(config["DEBUG"])
         self.assertTrue(config["SECURE_SSL_REDIRECT"])
         self.assertEqual(config["ALLOWED_HOSTS"], ["demo.example", "api.example"])

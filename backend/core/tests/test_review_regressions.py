@@ -4,6 +4,7 @@ import json
 from io import StringIO
 from unittest.mock import patch
 
+from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.test import TestCase, override_settings
 
@@ -15,13 +16,16 @@ def response(text):
     return llm.ChatResult(text, "groq", 1)
 
 
-@override_settings(STAFF_API=False)
+@override_settings(HIVORA_OWNER_USERNAME="owner")
 class ReviewRegressionTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         call_command("seed_agents", stdout=StringIO())
 
     def setUp(self):
+        self.client.force_login(
+            get_user_model().objects.create_user(username="owner", is_staff=True)
+        )
         self.enterContext(patch("core.queue.kick_worker"))
         self.chat = self.enterContext(patch("core.llm.chat"))
 

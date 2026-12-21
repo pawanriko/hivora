@@ -7,6 +7,7 @@ from threading import Barrier
 from unittest.mock import patch
 from uuid import uuid4
 
+from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.db import IntegrityError, transaction
 from django.test import SimpleTestCase, TestCase, override_settings
@@ -89,13 +90,16 @@ class RoutingTests(SimpleTestCase):
                 self.assertFalse(executor.review_passed(output))
 
 
-@override_settings(STAFF_API=False)
+@override_settings(HIVORA_OWNER_USERNAME="owner")
 class WorkerTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         call_command("seed_agents", stdout=StringIO())
 
     def setUp(self):
+        self.client.force_login(
+            get_user_model().objects.create_user(username="owner", is_staff=True)
+        )
         self.enterContext(patch("core.queue.kick_worker"))
         self.enterContext(patch("core.views.kick_worker"))
         self.chat = self.enterContext(patch("core.llm.chat"))
@@ -387,3 +391,25 @@ class WorkerTests(TestCase):
         self.assertEqual(task.status, "failed")
         with self.assertRaises(queue.LostLease), queue.owned_run(run_id, token):
             self.fail("An expired worker regained ownership")
+
+    def test_custom_specialist_is_available_to_planner_and_executes_with_saved_prompt(
+        self,
+    ):
+        agent = Agent.objects.create(
+            slug="fact-editor",
+            name="Fact editor",
+            role="Proofreading",
+            system_prompt="Flag unverified statements and duplicate words.",
+        )
+        run = self.execute(
+            "Proofread the briefing",
+            [
+                plan((agent.slug, 2)),
+                reply("Remove the repeated word."),
+                SYNTHESIS,
+            ],
+        )
+        self.assertEqual(run.status, "done")
+        self.assertIn(agent.slug, self.chat.call_args_list[0].args[1])
+        self.assertIn(agent.system_prompt, self.chat.call_args_list[1].args[0])
+        self.assertIn("Remove the repeated word.", run.tasks.get(agent=agent).output)
