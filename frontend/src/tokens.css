@@ -7,7 +7,7 @@
   --border: #303d44;
   --text: #e6edf0;
   --muted: #a1adb4;
-  --subtle: #72828b;
+  --subtle: #a7b4bc;
   --accent: #79c9b0;
   --accent-soft: #79c9b01c;
   --accent-ink: #0c2820;
@@ -31,9 +31,9 @@
   --border: #d4ded9;
   --text: #192923;
   --muted: #52665d;
-  --subtle: #74877d;
-  --accent: #197c61;
-  --accent-soft: #197c6114;
+  --subtle: #52665d;
+  --accent: #166f56;
+  --accent-soft: #166f5614;
   --accent-ink: #ffffff;
   --shadow: 0 10px 32px #1a37251a, 0 2px 6px #1a372510;
   --danger: #a32d25;
@@ -47,7 +47,7 @@
   --border: #3e3650;
   --text: #eee8f7;
   --muted: #b2a8c2;
-  --subtle: #817590;
+  --subtle: #b2a8c2;
   --accent: #b9a4e7;
   --accent-soft: #b9a4e71c;
   --accent-ink: #241436;
@@ -61,10 +61,11 @@
   --border: #304956;
   --text: #e2f0f4;
   --muted: #9eb6c1;
-  --subtle: #6c8e9c;
+  --subtle: #9eb6c1;
   --accent: #79c5d9;
   --accent-soft: #79c5d91c;
   --accent-ink: #102b34;
+  --danger: #f3978d;
 }
 :root[data-theme="sunset"] {
   color-scheme: dark;
@@ -75,17 +76,17 @@
   --border: #4b3533;
   --text: #f5e9e4;
   --muted: #c5aca3;
-  --subtle: #92746b;
+  --subtle: #c5aca3;
   --accent: #e7aa86;
   --accent-soft: #e7aa861c;
   --accent-ink: #351d13;
 }
 *, *::before, *::after { box-sizing: border-box; }
 body { margin: 0; min-width: 320px; min-height: 100vh; }
-button, textarea { font: inherit; }
+button, textarea, input, select { font: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: not-allowed; }
-button:focus-visible, textarea:focus-visible, a:focus-visible {
+button:focus-visible, textarea:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }

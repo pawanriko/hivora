@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { Agent, RunDetail, RunSummary, NodeInfo, NodeStatus } from './types'
 import { Icon } from './Icon'
 import './panels.css'
@@ -13,8 +13,8 @@ type SidebarProps = {
   onSelect: (id: string) => void
   collapsed: boolean
   onToggle: () => void
-  view: 'workflow' | 'executions'
-  onView: (v: 'workflow' | 'executions') => void
+  view: 'workflow' | 'executions' | 'agents'
+  onView: (v: 'workflow' | 'executions' | 'agents') => void
   busy: boolean
 }
 
@@ -33,6 +33,13 @@ type HistoryProps = {
   error: string | null
   hasMore: boolean
   onMore: () => void
+  search: string
+  onSearch: (value: string) => void
+  status: string
+  onStatus: (value: string) => void
+  onRerun: (id: number) => void
+  onDelete: (id: number) => Promise<boolean>
+  busy: boolean
 }
 
 function Status({ value }: { value: string }) {
@@ -49,7 +56,19 @@ function timestamp(date: string) {
   })
 }
 
-export function History({ runs, loading, onOpen, onRefresh, error, hasMore, onMore }: HistoryProps) {
+export function History({
+  runs, loading, onOpen, onRefresh, error, hasMore, onMore,
+  search, onSearch, status, onStatus, onRerun, onDelete, busy,
+}: HistoryProps) {
+  const [deleteId, setDeleteId] = useState<number | null>(null)
+  useEffect(() => {
+    if (deleteId === null) return
+    const close = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { event.preventDefault(); setDeleteId(null) }
+    }
+    document.addEventListener('keydown', close)
+    return () => document.removeEventListener('keydown', close)
+  }, [deleteId])
   return (
     <section className="hp-history" aria-labelledby="history-title" aria-busy={loading}>
       <header>
@@ -58,30 +77,48 @@ export function History({ runs, loading, onOpen, onRefresh, error, hasMore, onMo
           <Icon name="refresh-cw" size={14} /> Refresh
         </button>
       </header>
+      <div className="hp-filters">
+        <label>Search executions
+          <input type="search" value={search} maxLength={200} placeholder="Search goals…" onChange={e => onSearch(e.target.value)} />
+        </label>
+        <label>Status filter
+          <select value={status} onChange={e => onStatus(e.target.value)}>
+            <option value="">All statuses</option>
+            {['queued', 'running', 'done', 'failed'].map(item => <option key={item} value={item}>{item[0].toUpperCase() + item.slice(1)}</option>)}
+          </select>
+        </label>
+      </div>
       {error && <p role="alert">{error}</p>}
-      {loading && <p role="status">Loading executions…</p>}
+      {loading && <div className="hp-skeleton" role="status" aria-label="Loading executions"><i /><i /><i /></div>}
       {!loading && !error && !runs.length && (
         <p>Run a workflow to see its history here.</p>
       )}
       {runs.length > 0 && (
         <div className="hp-runs">
-          <div className="hp-run hp-run-labels" aria-hidden="true">
-            <span>Run</span><span>Goal</span><span>Status</span><span>Started</span>
-          </div>
           {runs.map(run => (
-            <button
-              className="hp-run"
-              key={run.id}
-              type="button"
-              onClick={() => onOpen(run.id)}
-              disabled={loading}
-            >
-              <span>#{run.id}</span>
-              <strong title={run.goal}>{run.goal}</strong>
-              <Status value={run.status} />
-              <time dateTime={run.created_at}>{timestamp(run.created_at)}</time>
-              <Icon name="chevron-right" size={15} />
-            </button>
+            <div className="hp-run-entry" key={run.id}>
+              <button className="hp-run" type="button" aria-label={`Open run ${run.id}`}
+                onClick={() => onOpen(run.id)} disabled={busy || loading}>
+                <span>#{run.id}</span>
+                <strong title={run.goal}>{run.goal}</strong>
+                <Status value={run.status} />
+                <time dateTime={run.created_at}>{timestamp(run.created_at)}</time>
+                <Icon name="chevron-right" size={15} />
+              </button>
+              <div className="hp-run-actions">
+                <button type="button" aria-label={`Rerun ${run.id}`} disabled={busy} onClick={() => onRerun(run.id)}>
+                  <Icon name="refresh-cw" size={14} /> Rerun
+                </button>
+                {deleteId === run.id ? <>
+                  <button type="button" className="hp-danger" disabled={busy} onClick={async () => {
+                    if (await onDelete(run.id)) setDeleteId(null)
+                  }}>Confirm delete</button>
+                  <button type="button" onClick={() => setDeleteId(null)}>Cancel</button>
+                </> : <button type="button" className="hp-danger" aria-label={`Delete ${run.id}`}
+                  disabled={busy || run.status === 'queued' || run.status === 'running'}
+                  onClick={() => setDeleteId(run.id)}>Delete</button>}
+              </div>
+            </div>
           ))}
         </div>
       )}
@@ -127,8 +164,8 @@ export function Sidebar({
         <PanelToggle side="left" collapsed={collapsed} onToggle={onToggle} />
       </header>
       <nav aria-label="Workspace">
-        {(['workflow', 'executions'] as const).map(page => {
-          const label = page === 'workflow' ? 'Workflow' : 'Executions'
+        {(['workflow', 'executions', 'agents'] as const).map(page => {
+          const label = page === 'workflow' ? 'Workflow' : page === 'executions' ? 'Executions' : 'Agents'
           return (
             <button
               type="button"
@@ -138,7 +175,7 @@ export function Sidebar({
               aria-current={page === view ? 'page' : undefined}
               onClick={() => onView(page)}
             >
-              <Icon name={page === 'workflow' ? 'workflow' : 'history'} size={16} />
+              <Icon name={page === 'workflow' ? 'workflow' : page === 'executions' ? 'history' : 'layers'} size={16} />
               <span>{label}</span>
             </button>
           )

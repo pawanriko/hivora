@@ -9,8 +9,10 @@ const proxy = {
   },
 }
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
+  // Django serves the production bundle under WhiteNoise's static prefix.
+  base: command === 'build' ? '/static/app/' : '/',
   plugins: [react()],
   server: { host: 'localhost', port: 5173, strictPort: true, proxy },
   preview: { host: 'localhost', port: 4173, strictPort: true, proxy },
-})
+}))

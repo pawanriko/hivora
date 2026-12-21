@@ -68,6 +68,7 @@
   box-shadow: 0 1px 2px #00000018;
 }
 .execute-button svg { fill: currentColor; stroke-width: 1.4; }
+.execute-label-short { display: none; }
 .execute-button:hover:not(:disabled) { filter: brightness(1.07); }
 .execute-button:disabled { opacity: .65; }
 .theme-picker { position: relative; }
@@ -256,6 +257,9 @@
   .brand { flex-basis: 210px; }
   .workspace-header { padding-inline: 16px; }
 }
+@media (max-width: 880px) {
+  .breadcrumbs { display: none; }
+}
 @media (min-width: 761px) and (max-width: 1000px) {
   .app-shell { height: auto; min-height: 100dvh; }
   .workspace-layout { min-height: calc(100dvh - 64px); }
@@ -301,4 +305,20 @@
   .app-shell:has(.result-details) .workspace-layout { min-height: calc(100dvh - 64px); }
   .app-shell:has(.result-details) .workspace-main { min-height: calc(100dvh - 64px); overflow: visible; }
   .app-shell:has(.result-details) .editor-body { flex: 1 0 540px; min-height: 540px; }
+}
+
+.app-toast {
+  position: fixed; z-index: 30; right: 18px; bottom: 18px; display: flex; align-items: center; gap: 10px;
+  max-width: min(420px, calc(100vw - 28px)); padding: 10px 12px; border: 1px solid var(--border);
+  border-radius: 9px; background: var(--surface-2); color: var(--text); box-shadow: var(--shadow); font-size: 13px;
+}
+.app-toast button { color: var(--muted); background: transparent; border: 0; display: grid; place-items: center; padding: 4px; }
+@media (max-width: 480px) {
+  .topbar { gap: 3px; }
+  .sign-out { padding-inline: 6px; font-size: 11px; }
+  .execute-button { padding-inline: 7px; }
+  .execute-label-full { display: none; }
+  .execute-label-short { display: inline; }
+  .theme-menu { right: -50px; }
+  .workspace-header { flex-wrap: wrap; }
 }

@@ -53,7 +53,7 @@
 .hv-node[data-status=not-selected] { color: var(--muted); }
 .hv-node[data-status=not-selected] .hv-chip { filter: grayscale(.65); }
 .hv-node:is([data-status=working],[data-status=done]) { --status: var(--accent); }
-.hv-node[data-status=failed] { --status: #e15e5e; }
+.hv-node[data-status=failed] { --status: var(--danger); }
 .hv-node[data-status=working] { border-color: var(--accent); }
 .hv-node:hover { z-index: 1; border-color: var(--muted); }
 .hv-node[aria-pressed=true], .hv-node:focus-visible {
