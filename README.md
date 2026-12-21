@@ -15,7 +15,7 @@ Django REST API ── WhiteNoise ── built React assets
        │
        └── leased background thread
               Orchestrator → specialists → reviewer → summary
-                     Groq first → Gemini fallback
+                     Groq first → Gemini → OpenRouter fallback
 ```
 
 One Render web service serves the API and built UI. The database holds history across restarts. The app records approvals and generates text. It never executes generated commands, changes files, pushes, deploys, posts or spends money.
@@ -94,6 +94,12 @@ Render Free spins down after 15 minutes without inbound traffic. A cold start ca
 | `GEMINI_API_KEY` | Create in Google AI Studio. Optional if Groq is configured. |
 | `GROQ_MODEL` | Optional allowlisted model ID from Groq docs. Default `openai/gpt-oss-20b`. |
 | `GEMINI_MODEL` | Optional allowlisted model ID from Gemini docs. Default `gemini-3.5-flash-lite`. |
+| `OPENROUTER_API_KEY` | Create at openrouter.ai/keys. Optional if Groq/Gemini is configured. |
+| `OPENROUTER_MODEL` | Optional free model: `openrouter/free` (default) or any `:free` variant. Paid IDs are rejected. |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth web client. Enables Continue with Google together with `HIVORA_OWNER_EMAIL`. |
+| `HIVORA_OWNER_EMAIL` | The only Google email allowed to sign in (must be verified by Google). |
+| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | GitHub OAuth app. Enables Continue with GitHub together with `HIVORA_OWNER_GITHUB_USERNAME`. |
+| `HIVORA_OWNER_GITHUB_USERNAME` | The only GitHub login allowed to sign in. |
 | `ALLOWED_HOSTS` | Comma-separated hostnames you control, without schemes or ports. Local loopback is the default. Render's service hostname is added automatically. |
 | `CSRF_TRUSTED_ORIGINS` | Optional comma-separated full HTTPS origins for extra trusted domains. Same-origin requests need no entry. |
 | `VITE_API_URL` | Frontend build setting, defaults to `/api`. Keep it same-origin. Never put secrets in `VITE_` variables. |
@@ -107,10 +113,11 @@ The backend accepts `openai/gpt-oss-120b` and `gemini-3.8-flash` as alternative 
 ## Using the workspace
 
 - Enter a goal and select **Execute Workflow**, or press **Ctrl+Enter**.
-- Drag nodes, pan the canvas, zoom or fit the view. The theme menu offers Dark, Light, Purple, Ocean and Sunset.
+- Drag nodes, pan the canvas, zoom or fit the view. The theme menu offers Dark, Light, Purple, Ocean, Sunset and Mono (black/grey/white).
 - Open **Executions** to search or filter history, load a run, rerun it or delete a completed run.
 - Open **Agents** to edit prompts, models and enabled flags or add a custom agent. Built-in slugs remain stable. Disabled agents stay visible in historical runs.
-- Open **Providers** to run an explicit one-shot diagnostic on Groq or Gemini. Open **Audit log** for recent recorded actions.
+- Open **Providers** to run an explicit one-shot diagnostic on Groq, Gemini or OpenRouter.
+- Open **Automations** to create/edit/delete saved workflows (name, goal, ordered agent steps, provider/model, manual/hourly/daily/weekly trigger, enabled) and run them now. Scheduled automations fire when the service is awake; on free hosting that may be after the exact time. `python manage.py run_due_automations` enqueues due ones. Open **Audit log** for recent recorded actions.
 - Inspect task outputs and token counts, download the selected run as JSON or Markdown, and record approval decisions. **Esc** closes open menus or panels.
 
 The Django admin at `/admin/` provides read-only inspection for the owner. Use the workspace to manage agents and history. For a local password reset, run `python manage.py changepassword <owner-username>` in the activated backend environment. Existing owner credentials and edited prompts are preserved on redeploy.
@@ -127,9 +134,10 @@ In the activated backend environment:
 python manage.py smoke_provider --provider auto
 python manage.py smoke_provider --provider groq
 python manage.py smoke_provider --provider gemini
+python manage.py smoke_provider --provider openrouter
 ```
 
-Each invocation independently makes at most **one** request, only to the selected provider, with a fixed small prompt and a 256-token output cap. Auto selects Groq if a key is configured, otherwise Gemini; it does not retry or switch providers after a failure. The owner-only Providers panel performs the same check. The JSON report includes the provider, allowlisted model, elapsed milliseconds, prompt/completion token counts (nullable), success boolean, safe error code/message and exact upstream HTTP status when available. Error bodies, model-generated text, request headers and credentials are not returned. A configuration failure makes no request. The command exits nonzero on failure. Smoke calls consume the provider's quota; they are not attributed to workflow runs. No automatic diagnostic runs on startup.
+Each invocation independently makes at most **one** request, only to the selected provider, with a fixed small prompt and a 256-token output cap. Auto selects Groq, then Gemini, then OpenRouter, by configured key; it does not retry or switch providers after a failure. The owner-only Providers panel performs the same check. The JSON report includes the provider, allowlisted model, elapsed milliseconds, prompt/completion token counts (nullable), success boolean, safe error code/message and exact upstream HTTP status when available. Error bodies, model-generated text, request headers and credentials are not returned. A configuration failure makes no request. The command exits nonzero on failure. Smoke calls consume the provider's quota; they are not attributed to workflow runs. No automatic diagnostic runs on startup.
 
 ### Live updates
 
@@ -194,3 +202,11 @@ To smoke-test the same production static URL layout locally on Linux or macOS, r
 Agents produce text from supplied context. They cannot inspect a repository, browse the web or run tests. A reviewer verdict covers the provided text. Provider-reported token counts are recorded, but monetary costs and unreported usage are not estimated. Approval decisions have no external effects. Login throttling is local to the process and resets on restart.
 
 Future work includes durable workers, token-level streaming, independently tamper-evident audit storage and a permissioned tool layer with explicit approval controls.
+
+
+## Phase 6: OpenRouter, OAuth sign-in, automations, Mono theme
+
+- **OpenRouter** is the third provider (Groq → Gemini → OpenRouter). Default model `openrouter/free`; any `:free` variant is allowed via `OPENROUTER_MODEL`, paid model IDs are rejected so credits cannot be spent by typo. Free models are rate-limited by OpenRouter.
+- **Sign in** offers username/password plus Continue with Google / Continue with GitHub. OAuth uses authorization code + PKCE, creates no users, and only the allowlisted owner identity (`HIVORA_OWNER_EMAIL` / `HIVORA_OWNER_GITHUB_USERNAME`) is accepted; everyone else is rejected. Buttons stay disabled with a note until the server env vars are set. Redirect URIs to register: `https://hivora.onrender.com/api/auth/oauth/google/callback/` and `https://hivora.onrender.com/api/auth/oauth/github/callback/`.
+- **Automations** are saved workflows with full create/edit/delete, ordered agent steps (empty = Orchestrator plans), provider/model choice, trigger and enabled flag. Run now executes immediately; hourly/daily/weekly fire opportunistically when the service wakes or the Automations page is opened.
+- **Mono** theme (black + grey + white), smaller zoom/theme controls, and a profile button with Sign out below it.

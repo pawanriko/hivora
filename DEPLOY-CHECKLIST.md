@@ -54,3 +54,12 @@ The Blueprint invokes `build.sh` → installs pinned Python dependencies and loc
 - [ ] Monitor Render and Neon free quotas and provider rate limits. Never upgrade or attach a card to bypass quotas. Render may spin down after 15 minutes without inbound traffic; a cold start can take around a minute. Restarted jobs can fail, and expired leases are recorded as failed rather than silently replayed. Open an unfinished run to resume queue processing; rerun explicitly if needed.
 
 Official references: [Render Blueprints](https://render.com/docs/blueprint-spec), [Free web services](https://render.com/docs/free), [Health checks](https://render.com/docs/health-checks), [Neon plans](https://neon.com/docs/introduction/plans), [Neon connection strings](https://neon.com/docs/connect/connect-from-any-app). Dashboard wording may vary. Stop if the no-card route is not available for your account.
+
+
+## Phase 6 additions (OpenRouter, OAuth, automations)
+
+- [ ] Optional OpenRouter: create a free key at openrouter.ai/keys, set `OPENROUTER_API_KEY` on Render (never in Git/chat). Default model `openrouter/free`; do not buy credits for free models.
+- [ ] Optional Google sign-in: Google Cloud Console → APIs & Services → Credentials → OAuth client ID (Web application). Authorized redirect URI: `https://hivora.onrender.com/api/auth/oauth/google/callback/`. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `HIVORA_OWNER_EMAIL` (your Google email) on Render.
+- [ ] Optional GitHub sign-in: GitHub Settings → Developer settings → OAuth Apps → New OAuth App. Authorization callback URL: `https://hivora.onrender.com/api/auth/oauth/github/callback/`. Set `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and `HIVORA_OWNER_GITHUB_USERNAME` on Render.
+- [ ] Migration `0006_automation` runs automatically in `start.sh` on deploy.
+- [ ] After deploy, verify `/api/health/` shows `openrouter_configured`, test Google/GitHub sign-in with the owner account only, and create/run one automation.
