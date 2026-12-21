@@ -1,4 +1,4 @@
-import type { AuditEntry, ProviderChoice, ProviderResult, Agent, ApprovalItem, ManagedAgent, RunDetail, RunSummary, Session, Task } from './types'
+import type { AuditEntry, Automation, AutomationInput, ProviderChoice, ProviderResult, Agent, ApprovalItem, ManagedAgent, RunDetail, RunSummary, Session, Task } from './types'
 
 export type Decision = 'approve' | 'reject'
 
@@ -186,15 +186,31 @@ async function auth(path: string, signal?: AbortSignal, body?: object): Promise<
     throw new ApiError(200, invalidData)
   }
   if (signal?.aborted) throw new DOMException('Request canceled', 'AbortError')
+  const oauthRaw = 'oauth' in data ? data.oauth : null
+  const oauth = oauthRaw && typeof oauthRaw === 'object' &&
+    typeof (oauthRaw as Record<string, unknown>).google === 'boolean' &&
+    typeof (oauthRaw as Record<string, unknown>).github === 'boolean'
+    ? oauthRaw as { google: boolean; github: boolean }
+    : { google: false, github: false }
   if (data.authenticated === true && typeof data.username === 'string' && data.username) {
     csrfToken = data.csrfToken
-    return { authenticated: true, username: data.username, csrfToken }
+    return { authenticated: true, username: data.username, csrfToken, oauth }
   }
   if (data.authenticated === false && data.username === null) {
     csrfToken = data.csrfToken
-    return { authenticated: false, username: null, csrfToken }
+    return { authenticated: false, username: null, csrfToken, oauth }
   }
   throw new ApiError(200, invalidData)
+}
+
+function isAutomation(value: unknown): value is Automation {
+  return isRow(value) &&
+    strings(value, 'name', 'goal', 'model', 'created_at', 'updated_at') &&
+    Array.isArray(value.steps) && value.steps.every(step => typeof step === 'string') &&
+    typeof value.trigger === 'string' &&
+    ['manual', 'hourly', 'daily', 'weekly'].includes(value.trigger) &&
+    typeof value.enabled === 'boolean' &&
+    timestamp(value.next_run_at) && timestamp(value.last_run_at)
 }
 
 function isManagedAgent(value: unknown): value is ManagedAgent {
@@ -234,6 +250,28 @@ export const api = {
   login: (username: string, password: string, signal?: AbortSignal) =>
     auth('login', signal, { username, password }),
   logout: (signal?: AbortSignal) => auth('logout', signal, {}),
+  async automations(signal?: AbortSignal): Promise<Automation[]> {
+    const data = await request('/automations/', signal)
+    if (!Array.isArray(data) || !data.every(isAutomation)) throw new ApiError(200, invalidData)
+    return data
+  },
+  async createAutomation(input: AutomationInput): Promise<Automation> {
+    const data = await request('/automations/', undefined, input)
+    if (!isAutomation(data)) throw new ApiError(201, invalidData)
+    return data
+  },
+  async updateAutomation(id: number, input: AutomationInput): Promise<Automation> {
+    const data = await request('/automations/' + id + '/', undefined, input, 'PATCH')
+    if (!isAutomation(data) || data.id !== id) throw new ApiError(200, invalidData)
+    return data
+  },
+  async deleteAutomation(id: number): Promise<void> {
+    const data = await request('/automations/' + id + '/', undefined, undefined, 'DELETE')
+    if (data !== undefined) throw new ApiError(200, invalidData)
+  },
+  async runAutomation(id: number): Promise<RunDetail> {
+    return detail(await request('/automations/' + id + '/run/', undefined, {}))
+  },
   async managedAgents(signal?: AbortSignal): Promise<ManagedAgent[]> {
     const data = await request('/agents/manage/', signal)
     if (!Array.isArray(data) || !data.every(isManagedAgent)) throw new ApiError(200, invalidData)

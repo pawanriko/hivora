@@ -28,12 +28,13 @@ export interface ManagedAgent extends Agent {
   system_prompt: string
 }
 
-export type Session = { csrfToken: string } & (
+export interface OAuthStatus { google: boolean; github: boolean }
+export type Session = { csrfToken: string; oauth: OAuthStatus } & (
   | { authenticated: true; username: string }
   | { authenticated: false; username: null }
 )
 
-export type WorkspaceView = 'workflow' | 'executions' | 'agents' | 'providers' | 'audit'
+export type WorkspaceView = 'workflow' | 'automations' | 'executions' | 'agents' | 'providers' | 'audit'
 export interface Usage {
   prompt_tokens?: number | null
   completion_tokens?: number | null
@@ -41,7 +42,7 @@ export interface Usage {
   known_completion_tokens?: number | null
   usage_calls?: number
 }
-export type ProviderChoice = 'auto' | 'groq' | 'gemini'
+export type ProviderChoice = 'auto' | 'groq' | 'gemini' | 'openrouter'
 export interface ProviderResult extends Usage {
   ok: boolean
   provider: string | null
@@ -55,3 +56,12 @@ export interface AuditEntry {
   created_at: string
   details: Record<string, unknown>
 }
+
+export type AutomationTrigger = 'manual' | 'hourly' | 'daily' | 'weekly'
+export interface Automation {
+  id: number; name: string; goal: string; steps: string[]; model: string
+  trigger: AutomationTrigger; enabled: boolean
+  next_run_at: string | null; last_run_at: string | null
+  created_at: string; updated_at: string
+}
+export type AutomationInput = Pick<Automation, 'name' | 'goal' | 'steps' | 'model' | 'trigger' | 'enabled'>

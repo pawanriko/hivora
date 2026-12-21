@@ -8,6 +8,7 @@ import { DEFAULT_AGENTS, getNode, getStatuses } from './graph'
 import { useWorkflow } from './useWorkflow'
 import { api, ApiError } from './api'
 import { Providers, Audit } from './Operations'
+import { Automations } from './Automations'
 import { totalTokens, tokenBreakdown } from './usage'
 import type { RunDetail, Usage, WorkspaceView } from './types'
 import './app.css'
@@ -18,6 +19,7 @@ const themes = [
   { name: 'Purple', swatches: ['#1c1829', '#332b43', '#b8a2e6'] },
   { name: 'Ocean', swatches: ['#12232c', '#253d49', '#76c4d9'] },
   { name: 'Sunset', swatches: ['#261b1b', '#42302b', '#e4ab83'] },
+  { name: 'Mono', swatches: ['#000000', '#555555', '#ffffff'] },
 ] as const
 type Theme = typeof themes[number]['name']
 const prefix = 'hivora.workspace.'
@@ -52,9 +54,9 @@ function ThemePicker({ theme, setTheme }: { theme: Theme; setTheme: (theme: Them
     }
   }, [open])
   return <div className="theme-picker" ref={wrapper}>
-    <button type="button" className="header-button" aria-label="Change theme" aria-expanded={open}
+    <button type="button" className="header-button header-button-compact" aria-label="Change theme" aria-expanded={open}
       aria-controls="theme-menu" ref={trigger} onClick={() => setOpen(v => !v)}>
-      <Icon name="palette" size={17} /><span>Theme</span><Icon name="chevron-down" size={14} />
+      <Icon name="palette" size={14} /><span>Theme</span><Icon name="chevron-down" size={12} />
     </button>
     {open && <div className="theme-menu" id="theme-menu" role="group" aria-label="Themes">
       <div className="menu-caption">Appearance</div>
@@ -63,6 +65,49 @@ function ThemePicker({ theme, setTheme }: { theme: Theme; setTheme: (theme: Them
         <span className="swatches" aria-hidden="true">{option.swatches.map(color => <i key={color} style={{ background: color }} />)}</span>
         <span>{option.name}</span>{theme === option.name && <Icon name="check" size={16} />}
       </button>)}
+    </div>}
+  </div>
+}
+
+function ProfileMenu({ username, loggingOut, disabled, onLogout }: {
+  username: string; loggingOut: boolean; disabled: boolean; onLogout: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const wrapper = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!open) return
+    function outside(event: PointerEvent) {
+      if (!wrapper.current?.contains(event.target as Node)) setOpen(false)
+    }
+    function key(event: KeyboardEvent) {
+      if (event.key === 'Escape') { event.preventDefault(); setOpen(false); trigger.current?.focus() }
+    }
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('keydown', key)
+    return () => {
+      document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('keydown', key)
+    }
+  }, [open])
+  const initial = (username.trim()[0] ?? 'P').toUpperCase()
+  return <div className="profile-menu-wrap" ref={wrapper}>
+    <button type="button" className="header-button header-button-compact profile-button"
+      aria-label={`Profile: ${username}`} aria-expanded={open} aria-controls="profile-menu"
+      ref={trigger} onClick={() => setOpen(v => !v)}>
+      <span className="profile-avatar" aria-hidden="true">{initial}</span>
+      <span className="profile-name">{username}</span>
+      <Icon name="chevron-down" size={12} />
+    </button>
+    {open && <div className="profile-menu" id="profile-menu" role="group" aria-label="Profile">
+      <div className="profile-menu-head">
+        <span className="profile-avatar profile-avatar-large" aria-hidden="true">{initial}</span>
+        <span className="profile-menu-user"><strong>{username}</strong><small>Owner</small></span>
+      </div>
+      <button type="button" className="profile-logout" disabled={disabled || loggingOut}
+        onClick={() => { setOpen(false); onLogout() }}>
+        {loggingOut ? 'Signing out…' : 'Sign out'}
+      </button>
     </div>}
   </div>
 }
@@ -206,6 +251,7 @@ function RunSummary({ run, step, busy, onDecide }: {
 const views = {
   workflow: { title: 'Workflow canvas', icon: 'network', description: '' },
   agents: { title: 'Agent management', icon: 'layers', description: 'Manage your specialist catalogue' },
+  automations: { title: 'Automations', icon: 'zap', description: 'Saved workflows you can run or schedule' },
   executions: { title: 'Execution history', icon: 'history', description: 'Previous workflow runs' },
   providers: { title: 'Providers', icon: 'activity', description: 'Check model access and usage' },
   audit: { title: 'Audit log', icon: 'list-checks', description: 'Owner activity, newest first' },
@@ -342,12 +388,10 @@ export default function App() {
       <div className="breadcrumbs" aria-label="Breadcrumb"><span>Workflows</span><Icon name="chevron-right" size={15} /><strong>AI Agent Swarm</strong></div>
       <div className="top-actions">
         <ThemePicker theme={theme} setTheme={setTheme} />
-        <button className="header-button sign-out" type="button" title={`Signed in as ${username}`} onClick={() => {
+        <ProfileMenu username={username} loggingOut={loggingOut} disabled={workflow.busy} onLogout={() => {
           if (view !== 'agents' || !document.querySelector('.agent-form[data-dirty="true"]') ||
             window.confirm('Discard unsaved agent changes and sign out?')) void logout()
-        }} disabled={loggingOut || workflow.busy}>
-          {loggingOut ? 'Signing out…' : 'Sign out'}
-        </button>
+        }} />
         <button className="execute-button" type="button" aria-label={workflow.busy ? 'Executing workflow' : 'Execute Workflow'}
           title="Execute workflow (Ctrl+Enter)" onClick={() => void execute()}
           disabled={workflow.busy || step !== null || workflow.loading || !readyToExecute}>
@@ -392,7 +436,8 @@ export default function App() {
           </div>
           <RunSummary key={run?.id ?? 'empty'} run={run} step={step} busy={workflow.busy} onDecide={workflow.decide} />
 
-        </> : view === 'agents' ? <AgentManager agents={workflow.managedAgents} loading={workflow.agentsLoading}
+        </> : view === 'automations' ? <Automations agents={catalogueAgents} onRun={id => void openRun(id)} />
+          : view === 'agents' ? <AgentManager agents={workflow.managedAgents} loading={workflow.agentsLoading}
           error={workflow.agentError} busy={workflow.busy} onRefresh={() => void workflow.reloadManagedAgents()} onSave={saveAgent} />
           : view === 'providers' ? <Providers />
           : view === 'audit' ? <Audit />
