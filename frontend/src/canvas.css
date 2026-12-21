@@ -119,37 +119,38 @@
 }
 .hv-tools, .hv-map {
   position: absolute;
-  bottom: 18px;
+  bottom: 12px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 11px;
   box-shadow: 0 2px 8px #0000000d;
 }
 .hv-tools {
-  right: 18px;
+  right: 12px;
   display: flex;
   align-items: center;
-  padding: 4px;
+  padding: 3px;
+  border-radius: 9px;
 }
 .hv-tools button {
   display: grid;
   place-items: center;
-  height: 34px;
-  min-width: 34px;
+  height: 26px;
+  min-width: 26px;
   color: var(--muted);
   border-radius: 7px;
   border: 0;
   background: transparent;
   padding: 0;
   cursor: pointer;
-  font-size: 13px;
+  font-size: 11.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
-.hv-tools button:nth-child(2) { min-width: 46px; color: var(--text); }
+.hv-tools button:nth-child(2) { min-width: 38px; color: var(--text); }
 .hv-tools button:disabled { opacity: .45; cursor: default; }
 .hv-tools button:not(:disabled):hover { color: var(--text); background: var(--surface-3); }
-.hv-tools > span { width: 1px; height: 18px; background: var(--border); margin: 0 5px; }
+.hv-tools > span { width: 1px; height: 14px; background: var(--border); margin: 0 4px; }
 .hv-map { left: 18px; padding: 0; overflow: hidden; width: 134px; height: 89px; cursor: crosshair; }
 .hv-map svg { display: block; width: 100%; height: 100%; }
 .hv-viewport {

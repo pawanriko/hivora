@@ -19,7 +19,7 @@ const blank: AgentData = {
 }
 const icons = ['bot', 'workflow', 'code-xml', 'clipboard-check', 'search', 'panels-top-left',
   'graduation-cap', 'gamepad-2', 'chart-no-axes-combined', 'file-text', 'layers']
-const models = ['groq', 'gemini', 'openai/gpt-oss-20b', 'openai/gpt-oss-120b', 'gemini-3.5-flash-lite', 'gemini-3.8-flash']
+const models = ['groq', 'gemini', 'openrouter', 'openai/gpt-oss-20b', 'openai/gpt-oss-120b', 'gemini-3.5-flash-lite', 'gemini-3.8-flash', 'openrouter/free']
 function slugify(value: string) {
   return value.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50).replace(/-+$/g, '')
 }

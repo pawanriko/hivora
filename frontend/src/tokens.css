@@ -81,6 +81,23 @@
   --accent-soft: #e7aa861c;
   --accent-ink: #351d13;
 }
+/* Mono: black + grey + white only. */
+:root[data-theme="mono"] {
+  color-scheme: dark;
+  --bg: #000000;
+  --surface: #111111;
+  --surface-2: #1c1c1c;
+  --surface-3: #2a2a2a;
+  --border: #333333;
+  --text: #ffffff;
+  --muted: #b5b5b5;
+  --subtle: #9a9a9a;
+  --accent: #ffffff;
+  --accent-soft: #ffffff1f;
+  --accent-ink: #000000;
+  --shadow: 0 10px 32px #00000080, 0 2px 6px #00000059;
+  --danger: #e8e8e8;
+}
 *, *::before, *::after { box-sizing: border-box; }
 body { margin: 0; min-width: 320px; min-height: 100vh; }
 button, textarea, input, select { font: inherit; }

@@ -49,6 +49,7 @@ export function Providers() {
             <option value="auto">Auto</option>
             <option value="groq">Groq</option>
             <option value="gemini">Gemini</option>
+            <option value="openrouter">OpenRouter</option>
           </select>
         </label>
         <button type="button" onClick={test} disabled={pending}>

@@ -157,6 +157,7 @@ function PanelToggle({ side, collapsed, onToggle }: {
 
 const destinations = [
   ['workflow', 'Workflow', 'workflow'],
+  ['automations', 'Automations', 'zap'],
   ['executions', 'Executions', 'history'],
   ['agents', 'Agents', 'layers'],
   ['providers', 'Providers', 'activity'],

@@ -57,6 +57,30 @@
   white-space: nowrap;
 }
 .header-button { height: 37px; padding: 0 11px; color: var(--muted); }
+.header-button-compact { height: 30px; padding: 0 9px; gap: 6px; font-size: 12px; border-radius: 7px; }
+.profile-menu-wrap { position: relative; }
+.profile-button { color: var(--text); }
+.profile-avatar {
+  display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%;
+  background: var(--accent); color: var(--accent-ink); font-size: 11px; font-weight: 700;
+}
+.profile-name { max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
+.profile-menu {
+  position: absolute; right: 0; top: calc(100% + 8px); width: 210px; padding: 8px;
+  border: 1px solid var(--border); border-radius: 11px; background: var(--surface);
+  box-shadow: var(--shadow); z-index: 20;
+}
+.profile-menu-head { display: flex; align-items: center; gap: 10px; padding: 6px 8px 10px; border-bottom: 1px solid var(--border); margin-bottom: 8px; }
+.profile-avatar-large { width: 34px; height: 34px; font-size: 15px; }
+.profile-menu-user { display: grid; min-width: 0; }
+.profile-menu-user strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.profile-menu-user small { color: var(--muted); font-size: 11px; }
+.profile-logout {
+  width: 100%; min-height: 34px; padding: 6px 9px; border: 0; border-radius: 7px;
+  background: transparent; color: var(--danger); text-align: left; font-size: 13px; font-weight: 600;
+}
+.profile-logout:hover:not(:disabled) { background: var(--surface-2); }
+.profile-logout:disabled { opacity: .55; }
 .header-button:hover, .summary-toggle:hover, .report-actions button:hover, .approval-actions button:hover { background: var(--surface-2); color: var(--text); }
 .execute-button {
   height: 37px;
@@ -315,7 +339,7 @@
 .app-toast button { color: var(--muted); background: transparent; border: 0; display: grid; place-items: center; padding: 4px; }
 @media (max-width: 480px) {
   .topbar { gap: 3px; }
-  .sign-out { padding-inline: 6px; font-size: 11px; }
+  .profile-name { display: none; }
   .execute-button { padding-inline: 7px; }
   .execute-label-full { display: none; }
   .execute-label-short { display: inline; }

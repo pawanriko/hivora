@@ -70,3 +70,16 @@
   gap: 16px;
 }
 .auth-warning button { color: var(--accent); border: 0; background: transparent; }
+
+.oauth-buttons { display: grid; gap: 10px; margin-bottom: 4px; }
+.oauth-button {
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  padding: 11px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--surface-2); color: var(--text);
+  font-weight: 600; font-size: 14px; text-decoration: none;
+}
+.oauth-button:hover { background: var(--surface-3); }
+.oauth-button[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
+.oauth-note { margin: 0; font-size: 12px; }
+.auth-divider { display: flex; align-items: center; gap: 12px; margin: 16px 0 4px; color: var(--muted); font-size: 12px; }
+.auth-divider::before, .auth-divider::after { content: ''; flex: 1; height: 1px; background: var(--border); }

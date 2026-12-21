@@ -26,8 +26,32 @@ type CheckReason = 'initial' | 'expired' | 'logout'
 type Gate =
   | { state: 'checking' }
   | { state: 'error'; message: string }
-  | { state: 'login'; message?: string }
+  | { state: 'login'; message?: string; oauth?: { google: boolean; github: boolean } }
   | { state: 'signed-in'; username: string }
+
+function oauthErrorMessage(): string | undefined {
+  try {
+    const provider = new URLSearchParams(location.search).get('auth_error')
+    if (!provider) return undefined
+    const label = provider === 'google' ? 'Google' : provider === 'github' ? 'GitHub' : 'That'
+    return label + ' sign-in did not work. Use the owner account, or sign in with username and password.'
+  } catch { return undefined }
+}
+
+function GoogleMark() {
+  return <svg width="17" height="17" viewBox="0 0 48 48" aria-hidden="true">
+    <path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9z"/>
+    <path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/>
+    <path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/>
+    <path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C36.9 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/>
+  </svg>
+}
+
+function GitHubMark() {
+  return <svg width="17" height="17" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+    <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+  </svg>
+}
 
 export function AuthGate({ children }: { children: ReactNode }) {
   const [gate, setGate] = useState<Gate>({ state: 'checking' })
@@ -51,14 +75,14 @@ export function AuthGate({ children }: { children: ReactNode }) {
       // A refused request must never automatically replay a write or loop
       // through the protected endpoints on a stale session.
       if (check.reason === 'expired') {
-        setGate({ state: 'login', message: 'Please sign in again.' })
+        setGate({ state: 'login', message: 'Please sign in again.', oauth: session.oauth })
       } else if (session.authenticated) {
         if (check.reason === 'logout') {
           setLogoutError('You are still signed in. Please try signing out again.')
         }
         setGate({ state: 'signed-in', username: session.username })
       } else {
-        setGate({ state: 'login' })
+        setGate({ state: 'login', message: oauthErrorMessage(), oauth: session.oauth })
       }
     }).catch(error => {
       const warning = check.reason === 'logout' ? 'Sign out was not confirmed. ' : ''
@@ -75,13 +99,13 @@ export function AuthGate({ children }: { children: ReactNode }) {
     if (pending) return
     const form = new FormData(event.currentTarget)
     setPending(true)
-    setGate({ state: 'login' })
+    setGate(current => current.state === 'login' ? { state: 'login', oauth: current.oauth } : current)
     try {
       const session = await api.login(String(form.get('username')).trim(), String(form.get('password')))
       if (session.authenticated) setGate({ state: 'signed-in', username: session.username })
     } catch (error) {
       if (error instanceof ApiError && error.status === 403) recheck('expired')
-      else setGate({ state: 'login', message: describe(error) })
+      else setGate(current => ({ state: 'login', message: describe(error), oauth: current.state === 'login' ? current.oauth : undefined }))
     } finally {
       setPending(false)
     }
@@ -123,6 +147,21 @@ export function AuthGate({ children }: { children: ReactNode }) {
       </>}
       {gate.state === 'login' && <>
         <h1>Sign in to your workspace</h1>
+        <div className="oauth-buttons">
+          <a className="oauth-button" href="/api/auth/oauth/google/start/"
+            aria-disabled={!gate.oauth?.google}
+            onClick={event => { if (!gate.oauth?.google) event.preventDefault() }}>
+            <GoogleMark /> Continue with Google
+          </a>
+          <a className="oauth-button" href="/api/auth/oauth/github/start/"
+            aria-disabled={!gate.oauth?.github}
+            onClick={event => { if (!gate.oauth?.github) event.preventDefault() }}>
+            <GitHubMark /> Continue with GitHub
+          </a>
+          {(!gate.oauth?.google || !gate.oauth?.github) &&
+            <p className="oauth-note">Google/GitHub sign-in turns on once its keys are set on the server. Username sign-in works now.</p>}
+        </div>
+        <div className="auth-divider" aria-hidden="true"><span>or</span></div>
         <form method="post" onSubmit={login}>
           <label>Username
             <input name="username" autoComplete="username" required disabled={pending} />
