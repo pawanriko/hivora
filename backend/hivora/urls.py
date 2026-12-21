@@ -1,7 +1,35 @@
+from django.conf import settings
 from django.contrib import admin
-from django.urls import include, path
+from django.http import FileResponse, Http404
+from django.urls import include, path, re_path
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_safe
+from django.views.generic import RedirectView
+
+from core.auth_views import LoginView, LogoutView, SessionView
+
+
+@never_cache
+@require_safe
+def workspace(request):
+    # Serve only Vite's fixed entry point. WhiteNoise serves collected assets.
+    try:
+        index = (settings.FRONTEND_DIST / "index.html").open("rb")
+    except FileNotFoundError:
+        raise Http404(
+            "Build the frontend first or run the Vite development server."
+        ) from None
+    return FileResponse(index, content_type="text/html; charset=utf-8")
+
 
 urlpatterns = [
+    # No second password endpoint outside the rate-limited JSON sign-in flow.
+    path("admin/login/", RedirectView.as_view(url="/")),
     path("admin/", admin.site.urls),
+    path("api/auth/session/", SessionView.as_view(), name="session"),
+    path("api/auth/login/", LoginView.as_view(), name="login"),
+    path("api/auth/logout/", LogoutView.as_view(), name="logout"),
     path("api/", include("core.urls")),
+    path("", workspace, name="workspace"),
+    re_path(r"^(?!(?:api|admin|static)(?:/|$))[\w/-]+$", workspace),
 ]

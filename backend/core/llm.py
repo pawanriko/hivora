@@ -65,6 +65,7 @@ def clean_text(value):
             "GEMINI_API_KEY",
             "DJANGO_SECRET_KEY",
             "DATABASE_URL",
+            "HIVORA_OWNER_PASSWORD",
         )
     }
     for secret in sorted(secrets - {""}, key=len, reverse=True):

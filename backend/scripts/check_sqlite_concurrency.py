@@ -21,25 +21,32 @@ def main():
             Path(directory) / "queue.sqlite3"
         )
         os.environ["ALLOWED_HOSTS"] = "localhost,127.0.0.1,[::1]"
+        os.environ["HIVORA_OWNER_USERNAME"] = "concurrency-owner"
         import django
 
         django.setup()
+        from django.contrib.auth import get_user_model
         from django.core.management import call_command
         from django.db import close_old_connections, connections
-        from django.test import Client
+        from rest_framework.test import APIClient
 
         from core import queue
         from core.models import Run
 
         call_command("migrate", verbosity=0)
         call_command("seed_agents", verbosity=0)
+        owner = get_user_model().objects.create_user(
+            username="concurrency-owner", is_staff=True
+        )
 
         def submit(i, barrier):
             close_old_connections()
             try:
+                client = APIClient(HTTP_HOST="localhost")
+                client.force_authenticate(user=owner)
                 barrier.wait(timeout=15)
                 return (
-                    Client(HTTP_HOST="localhost")
+                    client
                     .post(
                         "/api/runs/",
                         {"goal": f"Research topic {i}"},

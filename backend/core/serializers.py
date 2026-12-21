@@ -1,5 +1,10 @@
+import re
+
+from django.db import IntegrityError, transaction
 from rest_framework import serializers
 
+from .agents import AGENTS
+from .llm import GEMINI_MODELS, GROQ_MODELS, clean_text
 from .models import Agent, ApprovalItem, Run, Task
 
 
@@ -18,6 +23,99 @@ class AgentSerializer(serializers.ModelSerializer):
             "enabled",
             "sort_order",
         )
+
+
+# Reject configured secrets and common pasted credentials before persistence.
+# Management errors deliberately avoid echoing the submitted field values.
+_CREDENTIAL = re.compile(
+    r"\b(?:gsk_|AIza|sk-|gh[pousr]_|github_pat_)[A-Za-z0-9_-]{12,}"
+    r"|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----"
+    r"|\b(?:https?|postgres(?:ql)?)://[^\s/:]+:[^\s/@]+@"
+    r"|\b(?:api[_ -]?key|groq_api_key|gemini_api_key|password|secret[_ -]?key)\s*[:=]\s*\S+"
+    r"|\bbearer\s+[A-Za-z0-9._-]{16,}",
+    re.IGNORECASE,
+)
+_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+_RESERVED = {"manage", "goal", "final", "constructor"} | {a["slug"] for a in AGENTS}
+
+
+class ManagedAgentSerializer(AgentSerializer):
+    description = serializers.CharField(max_length=2000)
+    system_prompt = serializers.CharField(max_length=8000)
+    icon = serializers.CharField(max_length=60, default="bot")
+    color = serializers.RegexField(r"\A#[0-9a-fA-F]{6}\Z", default="#5E9188")
+    sort_order = serializers.IntegerField(min_value=0, max_value=9999, required=False)
+
+    class Meta(AgentSerializer.Meta):
+        fields = AgentSerializer.Meta.fields + ("system_prompt",)
+
+    def to_internal_value(self, data):
+        if not isinstance(data, dict) or not data:
+            raise serializers.ValidationError(
+                {"detail": "Send a nonempty JSON object."}
+            )
+        if self.instance is not None and "slug" in data:
+            raise serializers.ValidationError({"slug": "The agent slug is immutable."})
+        if set(data) - (set(self.fields) - {"id"}):
+            raise serializers.ValidationError({"detail": "Unexpected agent field."})
+        for key, value in data.items():
+            required = {"enabled": bool, "sort_order": int}.get(key, str)
+            if type(value) is not required:
+                raise serializers.ValidationError({key: "Invalid field type."})
+            if isinstance(value, str):
+                if value != clean_text(value) or _CREDENTIAL.search(value):
+                    raise serializers.ValidationError(
+                        {key: "Remove credentials or invalid characters."}
+                    )
+                if not any(c.isprintable() and not c.isspace() for c in value):
+                    raise serializers.ValidationError({key: "Enter visible text."})
+        return super().to_internal_value(data)
+
+    def validate_slug(self, value):
+        if not _NAME.fullmatch(value) or value in _RESERVED:
+            raise serializers.ValidationError(
+                "Use a unique lowercase slug with letters, digits or hyphens."
+            )
+        return value
+
+    def validate_icon(self, value):
+        if not _NAME.fullmatch(value) or value == "constructor":
+            raise serializers.ValidationError("Use a lowercase icon name.")
+        return value
+
+    def validate_model(self, value):
+        if value not in {"groq", "gemini"} | GROQ_MODELS | GEMINI_MODELS:
+            raise serializers.ValidationError(
+                "Choose an allowed free model or provider."
+            )
+        return value
+
+    def create(self, validated_data):
+        # Concurrent requests can both pass the uniqueness preflight.
+        try:
+            with transaction.atomic():
+                return super().create(validated_data)
+        except IntegrityError:
+            if Agent.objects.filter(slug=validated_data["slug"]).exists():
+                raise serializers.ValidationError(
+                    {"slug": "This slug is in use."}
+                ) from None
+            raise
+
+    def update(self, instance, validated_data):
+        # An enable/disable toggle must not overwrite a concurrent prompt edit.
+        for field, value in validated_data.items():
+            setattr(instance, field, value)
+        instance.save(update_fields=validated_data.keys())
+        instance.refresh_from_db()
+        return instance
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # Protect legacy prompts that may have been entered in Django admin.
+        prompt = clean_text(data["system_prompt"])
+        data["system_prompt"] = "[REDACTED]" if _CREDENTIAL.search(prompt) else prompt
+        return data
 
 
 class TaskSerializer(serializers.ModelSerializer):

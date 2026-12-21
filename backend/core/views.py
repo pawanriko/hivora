@@ -11,6 +11,7 @@ from .queue import AgentsUnavailable, UnsafeGoal, enqueue_run, kick_worker
 from .serializers import (
     AgentSerializer,
     ApprovalSerializer,
+    ManagedAgentSerializer,
     RunDetailSerializer,
     RunInputSerializer,
     RunSummarySerializer,
@@ -36,6 +37,18 @@ class AgentDetail(generics.RetrieveAPIView):
     lookup_field = "slug"
 
 
+class ManageAgents(generics.ListCreateAPIView):
+    queryset = Agent.objects.all()
+    serializer_class = ManagedAgentSerializer
+
+
+class ManageAgent(generics.UpdateAPIView):
+    queryset = Agent.objects.all()
+    lookup_field = "slug"
+    serializer_class = ManagedAgentSerializer
+    http_method_names = ["patch", "options"]
+
+
 def detailed_runs():
     return Run.objects.prefetch_related(
         Prefetch("tasks", queryset=Task.objects.select_related("agent")),
@@ -43,7 +56,7 @@ def detailed_runs():
     )
 
 
-class RunDetail(generics.RetrieveAPIView):
+class RunDetail(generics.RetrieveDestroyAPIView):
     serializer_class = RunDetailSerializer
     queryset = detailed_runs()
 
@@ -53,10 +66,42 @@ class RunDetail(generics.RetrieveAPIView):
             kick_worker()
         return response
 
+    @transaction.atomic
+    def destroy(self, request, *args, **kwargs):
+        run = get_object_or_404(Run.objects.select_for_update(), pk=kwargs["pk"])
+        self.check_object_permissions(request, run)
+        if run.status not in (Run.Status.DONE, Run.Status.FAILED):
+            return Response(
+                {"detail": "Wait for the run to finish before deleting it."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        run.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
 
 class RunPage(serializers.Serializer):
     limit = serializers.IntegerField(default=50, min_value=1, max_value=100)
     offset = serializers.IntegerField(default=0, min_value=0, max_value=2**31 - 1)
+    search = serializers.CharField(max_length=200, allow_blank=True, default="")
+    status = serializers.ChoiceField(
+        choices=Run.Status.choices, allow_blank=True, default=""
+    )
+
+
+def queue_response(goal):
+    try:
+        # Capture the queued snapshot before the worker starts on commit.
+        with transaction.atomic():
+            run = enqueue_run(goal)
+            result = detailed_runs().get(pk=run.pk)
+            data = RunDetailSerializer(result).data
+    except UnsafeGoal as exc:
+        return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    except AgentsUnavailable as exc:
+        return Response(
+            {"detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE
+        )
+    return Response(data, status=status.HTTP_201_CREATED)
 
 
 class RunList(APIView):
@@ -65,25 +110,31 @@ class RunList(APIView):
         params.is_valid(raise_exception=True)
         start = params.validated_data["offset"]
         end = start + params.validated_data["limit"]
-        page = Run.objects.defer("final_result")[start:end]
+        runs = Run.objects.defer("final_result")
+        if search := params.validated_data["search"]:
+            runs = runs.filter(goal__icontains=search)
+        if state := params.validated_data["status"]:
+            runs = runs.filter(status=state)
+        page = runs[start:end]
         return Response(RunSummarySerializer(page, many=True).data)
 
     def post(self, request):
         payload = RunInputSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        try:
-            # Capture the queued snapshot before the worker starts on commit.
-            with transaction.atomic():
-                run = enqueue_run(payload.validated_data["goal"])
-                result = detailed_runs().get(pk=run.pk)
-                data = RunDetailSerializer(result).data
-        except UnsafeGoal as exc:
-            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-        except AgentsUnavailable as exc:
+        return queue_response(payload.validated_data["goal"])
+
+
+class Rerun(APIView):
+    def post(self, request, pk):
+        if request.data != {}:
             return Response(
-                {"detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE
+                {"detail": "Send an empty body or {} to reuse the original goal."},
+                status=status.HTTP_400_BAD_REQUEST,
             )
-        return Response(data, status=status.HTTP_201_CREATED)
+        original = get_object_or_404(Run.objects.only("goal"), pk=pk)
+        self.check_object_permissions(request, original)
+        # The fresh run cannot inherit task outputs, approvals, or worker ownership.
+        return queue_response(original.goal)
 
 
 class DecideApproval(APIView):
