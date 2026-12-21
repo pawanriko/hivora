@@ -78,11 +78,11 @@ def _account(run_id, token, task, response):
             row.save(update_fields=USAGE_FIELDS)
 
 
-def _ask(agent, rules, data):
+def _ask(agent, rules, data, model_hint=None):
     return llm.chat(
         agent.system_prompt + _RULES + rules,
         json.dumps(data, ensure_ascii=False),
-        model_hint=agent.model,
+        model_hint=model_hint or agent.model,
     )
 
 
@@ -125,6 +125,7 @@ def _wave(run_id, token, tasks, batch, feedback=None):
     prior = _context(t for t in tasks if t.agent.slug != planning.REVIEWER)
     with owned_run(run_id, token) as run:
         goal = run.goal
+        model_hint = run.provider_model or None
         Task.objects.filter(run=run, pk__in=[t.pk for t in batch]).update(
             status=Task.Status.WORKING, started_at=timezone.now(), finished_at=None
         )
@@ -143,7 +144,7 @@ def _wave(run_id, token, tasks, batch, feedback=None):
                     else "\nRevise your prior work to resolve the reviewer findings."
                 )
                 data["review_feedback"] = feedback[-4000:]
-            futures[pool.submit(_ask, task.agent, rules, data)] = task
+            futures[pool.submit(_ask, task.agent, rules, data, model_hint)] = task
 
         for future in as_completed(futures):
             task = futures[future]
@@ -206,6 +207,8 @@ def execute_run(run_id, token):
         if not boss:
             raise planning.PlanningError("Orchestrator is disabled or missing.")
         goal = run.goal
+        steps_snapshot = list(run.steps_snapshot or [])
+        provider_model = run.provider_model or None
         lead = Task.objects.create(
             run=run,
             agent=boss,
@@ -219,7 +222,10 @@ def execute_run(run_id, token):
     def account_lead(response):
         _account(run_id, token, lead, response)
 
-    plan = planning.plan(goal, agents, on_call=account_lead)
+    if steps_snapshot:
+        plan = planning.plan_from_steps(steps_snapshot, agents)
+    else:
+        plan = planning.plan(goal, agents, on_call=account_lead)
     with owned_run(run_id, token) as run:
         lead.title = llm.clean_text(plan[0].title)[:200]
         lead.instruction = llm.clean_text(plan[0].instruction)[:2000]
@@ -273,7 +279,8 @@ def execute_run(run_id, token):
             )
         try:
             response = _ask(
-                boss, _SYNTHESIS, {"goal": goal, "context": _context(tasks)}
+                boss, _SYNTHESIS, {"goal": goal, "context": _context(tasks)},
+                provider_model,
             )
         except Exception as exc:
             account_lead(exc)

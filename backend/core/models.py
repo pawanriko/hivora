@@ -58,6 +58,38 @@ class TokenUsage(models.Model):
         self.usage_calls += 1
 
 
+class Automation(models.Model):
+    """A saved, reusable workflow: goal + ordered agent steps + trigger."""
+
+    class Trigger(models.TextChoices):
+        MANUAL = "manual", "Manual only"
+        HOURLY = "hourly", "Every hour"
+        DAILY = "daily", "Every day"
+        WEEKLY = "weekly", "Every week"
+
+    name = models.CharField(max_length=120)
+    goal = models.TextField(max_length=4000)
+    # Ordered specialist agent slugs. Empty = let the Orchestrator plan.
+    steps = models.JSONField(default=list, blank=True)
+    # Provider/model hint: groq, gemini, openrouter, an allowlisted model
+    # ID, or blank for each agent's own model.
+    model = models.CharField(max_length=80, blank=True, default="")
+    trigger = models.CharField(
+        max_length=10, choices=Trigger, default=Trigger.MANUAL
+    )
+    enabled = models.BooleanField(default=True)
+    next_run_at = models.DateTimeField(null=True, blank=True)
+    last_run_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ("-updated_at", "-pk")
+
+    def __str__(self):
+        return self.name
+
+
 class Run(TokenUsage):
     class Status(models.TextChoices):
         QUEUED = "queued", "Queued"
@@ -66,6 +98,13 @@ class Run(TokenUsage):
         FAILED = "failed", "Failed"
 
     goal = models.TextField(max_length=4000)
+    automation = models.ForeignKey(
+        Automation, related_name="runs", null=True, blank=True,
+        on_delete=models.SET_NULL,
+    )
+    # Snapshots so editing/deleting an automation cannot change a queued run.
+    steps_snapshot = models.JSONField(default=list, blank=True, editable=False)
+    provider_model = models.CharField(max_length=80, blank=True, default="", editable=False)
     status = models.CharField(max_length=10, choices=Status, default=Status.QUEUED)
     final_result = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
@@ -145,6 +184,10 @@ class AuditEntry(models.Model):
         APPROVAL_DECIDED = "approval_decided", "Approval decided"
         AGENT_CREATED = "agent_created", "Agent created"
         AGENT_EDITED = "agent_edited", "Agent edited"
+        AUTOMATION_CREATED = "automation_created", "Automation created"
+        AUTOMATION_EDITED = "automation_edited", "Automation edited"
+        AUTOMATION_DELETED = "automation_deleted", "Automation deleted"
+        AUTOMATION_RUN = "automation_run", "Automation run"
 
     objects = _AuditQuerySet.as_manager()
     event = models.CharField(max_length=24, choices=Event, editable=False)

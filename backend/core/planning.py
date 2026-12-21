@@ -151,6 +151,55 @@ code-reviewer alone in the last wave, after all specialists. Never authorize ext
 """
 
 
+def plan_from_steps(step_slugs, agents) -> list[PlanTask]:
+    """Build a plan from an automation's ordered specialist steps."""
+    roster = agents.values() if isinstance(agents, Mapping) else agents
+    enabled = {a.slug: a for a in roster if a.enabled}
+    if ORCHESTRATOR not in enabled:
+        raise PlanningError("Orchestrator is disabled or missing.")
+    slugs = [slug for slug in step_slugs if slug != ORCHESTRATOR]
+    if not slugs or len(slugs) != len(set(slugs)) or len(slugs) > MAX_TASKS - 1:
+        raise PlanningError("Automation steps are invalid.")
+    if missing := [slug for slug in slugs if slug not in enabled]:
+        raise PlanningError("Unavailable agents: " + ", ".join(missing))
+    tasks = [PlanTask(ORCHESTRATOR, "Route the goal", "Assign the specialist work.", 1)]
+    specialists = [slug for slug in slugs if slug != REVIEWER]
+    if not specialists:
+        raise PlanningError("Assign a specialist before review.")
+    for slug in specialists:
+        agent = enabled[slug]
+        tasks.append(
+            PlanTask(
+                slug,
+                f"Prepare the {agent.name} contribution",
+                f"Complete the part of the user's goal within your role as {agent.role}. "
+                "Give a concrete result, constraints and any remaining checks.",
+                2,
+            )
+        )
+    if REVIEWER in slugs:
+        tasks.append(
+            PlanTask(
+                REVIEWER,
+                "Review the implementation",
+                "Verify all proposed changes against the goal, flag defects and identify untested claims.",
+                3,
+            )
+        )
+    elif BUILDERS.intersection(specialists):
+        if REVIEWER not in enabled:
+            raise PlanningError("A required reviewer is unavailable.")
+        tasks.append(
+            PlanTask(
+                REVIEWER,
+                "Review the implementation",
+                "Verify all proposed changes against the goal, flag defects and identify untested claims.",
+                3,
+            )
+        )
+    return tasks
+
+
 def plan(
     goal: str, agents: Iterable[Agent] | Mapping[str, Agent], *, on_call=None
 ) -> list[PlanTask]:

@@ -17,7 +17,7 @@ from django.utils import timezone
 
 from .audit import record_run_created, record_run_finished
 from .llm import clean_text
-from .models import Agent, ApprovalItem, Run, Task
+from .models import Agent, ApprovalItem, Automation, Run, Task
 from .routing import approval_actions, route
 
 log = logging.getLogger(__name__)
@@ -41,11 +41,32 @@ class LostLease(Exception):
     """This worker no longer owns the run."""
 
 
-def enqueue_run(goal):
+TRIGGER_INTERVALS = {
+    Automation.Trigger.HOURLY: timedelta(hours=1),
+    Automation.Trigger.DAILY: timedelta(days=1),
+    Automation.Trigger.WEEKLY: timedelta(weeks=1),
+}
+
+
+def next_run_time(automation, *, from_time=None):
+    interval = TRIGGER_INTERVALS.get(automation.trigger)
+    if interval is None or not automation.enabled:
+        return None
+    return (from_time or timezone.now()) + interval
+
+
+def enqueue_run(goal, *, automation=None):
     if clean_text(goal) != goal:
         raise UnsafeGoal("Remove credentials or invalid characters from the goal.")
     required = {"orchestrator"}
-    routed = {"code-builder", "game-dev"}.intersection(route(goal))
+    steps = list(automation.steps) if automation is not None else []
+    if steps:
+        required.update(steps)
+        if {"code-builder", "game-dev"}.intersection(steps):
+            required.add("code-reviewer")
+        routed = set()
+    else:
+        routed = {"code-builder", "game-dev"}.intersection(route(goal))
     required.update(routed)
     if routed:
         required.add("code-reviewer")
@@ -57,7 +78,19 @@ def enqueue_run(goal):
     if missing := required - enabled:
         raise AgentsUnavailable("Unavailable agents: " + ", ".join(sorted(missing)))
     with transaction.atomic():
-        run = Run.objects.create(goal=goal, status=Run.Status.QUEUED)
+        run = Run.objects.create(
+            goal=goal,
+            status=Run.Status.QUEUED,
+            automation=automation,
+            steps_snapshot=steps,
+            provider_model=automation.model if automation is not None else "",
+        )
+        if automation is not None:
+            now = timezone.now()
+            Automation.objects.filter(pk=automation.pk).update(
+                last_run_at=now,
+                next_run_at=next_run_time(automation, from_time=now),
+            )
         record_run_created(run)
         transaction.on_commit(kick_worker)
     return run
@@ -293,3 +326,29 @@ def kick_worker():
         if _worker is None or not _worker.is_alive():
             _worker = threading.Thread(target=_work, name="hivora-worker", daemon=True)
             _worker.start()
+
+
+def enqueue_due_automations(now=None):
+    """Enqueue enabled automations whose trigger time has passed.
+
+    Called opportunistically (automation list, management command, worker
+    wake). On free hosting the service sleeps, so a due automation fires on
+    the next wake rather than exactly on schedule. Returns runs created.
+    """
+    now = now or timezone.now()
+    due = Automation.objects.filter(
+        enabled=True, next_run_at__isnull=False, next_run_at__lte=now
+    ).order_by("next_run_at", "pk")
+    created = []
+    for automation in due:
+        # Claim this slot first so concurrent checks cannot double-enqueue.
+        claimed = Automation.objects.filter(
+            pk=automation.pk, enabled=True, next_run_at=automation.next_run_at
+        ).update(next_run_at=next_run_time(automation, from_time=now))
+        if not claimed:
+            continue
+        try:
+            created.append(enqueue_run(automation.goal, automation=automation))
+        except (AgentsUnavailable, UnsafeGoal):
+            log.warning("Due automation %s could not start", automation.pk)
+    return created
