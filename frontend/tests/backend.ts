@@ -48,6 +48,12 @@ export async function mockBackend(page: Page) {
       if (path === '/api/auth/session/') return route.fulfill({ json: {
         authenticated: true, username: 'owner', csrfToken: 'test-session-token',
       } })
+      if (path === '/api/profile/') return route.fulfill({ json: {
+        display_name: 'Owner', answers: {}, onboarding_completed: true, tour_completed: true,
+      } })
+      if (path === '/api/provider-connections/' || path === '/api/connectors/') {
+        return route.fulfill({ json: [] })
+      }
       if (path === '/api/agents/') return route.fulfill({ json: agents })
       if (path === '/api/runs/') return route.fulfill({ json: [summary] })
       if (path === '/api/runs/17/') return route.fulfill({ json: run })
