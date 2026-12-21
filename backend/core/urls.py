@@ -11,6 +11,9 @@ urlpatterns = [
     path("health/", views.HealthView.as_view(), name="health"),
     path("audit/", AuditList.as_view(), name="audit-list"),
     path("providers/smoke/", ProviderSmokeView.as_view(), name="provider-smoke"),
+    path("automations/", views.AutomationList.as_view(), name="automation-list"),
+    path("automations/<int:pk>/", views.AutomationDetail.as_view(), name="automation-detail"),
+    path("automations/<int:pk>/run/", views.AutomationRun.as_view(), name="automation-run"),
     path("agents/", views.AgentList.as_view(), name="agent-list"),
     path("agents/manage/", views.ManageAgents.as_view(), name="manage-agents"),
     path(

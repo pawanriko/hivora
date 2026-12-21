@@ -7,6 +7,7 @@ from django.views.decorators.http import require_safe
 from django.views.generic import RedirectView
 
 from core.auth_views import LoginView, LogoutView, SessionView
+from core.oauth_views import OAuthCallbackView, OAuthStartView
 
 
 @never_cache
@@ -29,6 +30,16 @@ urlpatterns = [
     path("api/auth/session/", SessionView.as_view(), name="session"),
     path("api/auth/login/", LoginView.as_view(), name="login"),
     path("api/auth/logout/", LogoutView.as_view(), name="logout"),
+    path(
+        "api/auth/oauth/<str:provider>/start/",
+        OAuthStartView.as_view(),
+        name="oauth-start",
+    ),
+    path(
+        "api/auth/oauth/<str:provider>/callback/",
+        OAuthCallbackView.as_view(),
+        name="oauth-callback",
+    ),
     path("api/", include("core.urls")),
     path("", workspace, name="workspace"),
     re_path(r"^(?!(?:api|admin|static)(?:/|$))[\w/-]+$", workspace),

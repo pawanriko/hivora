@@ -15,6 +15,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .audit import record_login
+from .oauth_views import oauth_status
 from .permissions import is_owner
 
 _attempt_lock = threading.Lock()
@@ -29,6 +30,7 @@ def _session(request):
             "authenticated": owner,
             "username": request.user.get_username() if owner else None,
             "csrfToken": get_token(request),
+            "oauth": oauth_status(),
         }
     )
 

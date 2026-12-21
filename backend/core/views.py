@@ -8,12 +8,20 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .audit import record_agent, record_decision
-from .models import Agent, ApprovalItem, Run, Task
-from .queue import AgentsUnavailable, UnsafeGoal, enqueue_run, kick_worker
+from .audit import record_agent, record_automation, record_decision
+from .models import Agent, ApprovalItem, Automation, Run, Task
+from .queue import (
+    AgentsUnavailable,
+    UnsafeGoal,
+    enqueue_due_automations,
+    enqueue_run,
+    kick_worker,
+    next_run_time,
+)
 from .serializers import (
     AgentSerializer,
     ApprovalSerializer,
+    AutomationSerializer,
     ManagedAgentSerializer,
     RunDetailSerializer,
     RunInputSerializer,
@@ -39,6 +47,7 @@ class HealthView(APIView):
                 "db": db,
                 "groq_configured": bool(os.getenv("GROQ_API_KEY", "").strip()),
                 "gemini_configured": bool(os.getenv("GEMINI_API_KEY", "").strip()),
+                "openrouter_configured": bool(os.getenv("OPENROUTER_API_KEY", "").strip()),
             },
             status=status.HTTP_200_OK if db else status.HTTP_503_SERVICE_UNAVAILABLE,
         )
@@ -187,3 +196,58 @@ class DecideApproval(APIView):
                 status=status.HTTP_409_CONFLICT,
             )
         return Response(ApprovalSerializer(item).data)
+
+
+class AutomationList(generics.ListCreateAPIView):
+    queryset = Automation.objects.all()
+    serializer_class = AutomationSerializer
+
+    def get(self, request, *args, **kwargs):
+        # Opportunistic schedule check; free hosting sleeps between visits.
+        enqueue_due_automations()
+        return super().get(request, *args, **kwargs)
+
+    @transaction.atomic
+    def perform_create(self, serializer):
+        automation = serializer.save()
+        automation.next_run_at = next_run_time(automation)
+        automation.save(update_fields=["next_run_at"])
+        record_automation(automation, action="created")
+
+
+class AutomationDetail(generics.RetrieveUpdateDestroyAPIView):
+    queryset = Automation.objects.all()
+    serializer_class = AutomationSerializer
+    http_method_names = ["get", "patch", "delete", "options"]
+
+    @transaction.atomic
+    def perform_update(self, serializer):
+        automation = serializer.save()
+        automation.next_run_at = next_run_time(automation)
+        automation.save(update_fields=["next_run_at"])
+        record_automation(automation, action="edited")
+
+    @transaction.atomic
+    def perform_destroy(self, instance):
+        record_automation(instance, action="deleted")
+        instance.delete()
+
+
+class AutomationRun(APIView):
+    def post(self, request, pk):
+        if request.data != {}:
+            return Response(
+                {"detail": "Send an empty body or {} to run this automation."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        automation = get_object_or_404(Automation, pk=pk)
+        try:
+            with transaction.atomic():
+                run = enqueue_run(automation.goal, automation=automation)
+                record_automation(automation, action="run", run=run)
+                data = RunDetailSerializer(detailed_runs().get(pk=run.pk)).data
+        except UnsafeGoal as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except AgentsUnavailable as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        return Response(data, status=status.HTTP_201_CREATED)
