@@ -206,3 +206,110 @@ class AuditEntry(models.Model):
 
     def delete(self, *args, **kwargs):
         raise ValueError("Audit entries are append-only.")
+
+
+class UserProfile(models.Model):
+    """Onboarding state + personalization answers for one user."""
+
+    user = models.OneToOneField(
+        "auth.User", related_name="hivora_profile", on_delete=models.CASCADE
+    )
+    display_name = models.CharField(max_length=80, blank=True, default="")
+    # Short onboarding answers, e.g. {"use_case": "coding", "work_type": "student"}.
+    answers = models.JSONField(default=dict, blank=True)
+    onboarding_completed = models.BooleanField(default=False)
+    tour_completed = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"Profile of {self.user_id}"
+
+
+class ProviderConnection(models.Model):
+    """A user-connected AI provider / coding tool. API key encrypted at rest."""
+
+    class Kind(models.TextChoices):
+        OPENROUTER = "openrouter", "OpenRouter"
+        GEMINI = "gemini", "Gemini"
+        GROQ = "groq", "Groq"
+        CUSTOM = "custom", "Custom provider"
+        CODEX = "codex", "Codex"
+        CHATGPT = "chatgpt", "ChatGPT"
+        CURSOR = "cursor", "Cursor"
+        CLAUDE = "claude", "Claude"
+
+    user = models.ForeignKey(
+        "auth.User", related_name="provider_connections", on_delete=models.CASCADE
+    )
+    kind = models.CharField(max_length=20, choices=Kind)
+    name = models.CharField(max_length=80, blank=True, default="")
+    base_url = models.URLField(max_length=500, blank=True, default="")
+    model = models.CharField(max_length=120, blank=True, default="")
+    # Fernet ciphertext (see core.secrets_box). Never exposed via the API.
+    api_key_encrypted = models.TextField(blank=True, default="", editable=False)
+    enabled = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ("created_at", "pk")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "kind"],
+                condition=~models.Q(kind="custom"),
+                name="one_connection_per_predefined_kind",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.kind} connection for {self.user_id}"
+
+
+class Connector(models.Model):
+    """A plugin / MCP server the user configured.
+
+    Configuration is stored and validated; MCP servers over HTTP can be
+    pinged (initialize + tools/list). Stdio servers are stored only —
+    Hivora does not spawn local processes on the server.
+    """
+
+    class Kind(models.TextChoices):
+        MCP = "mcp", "MCP server"
+        PLUGIN = "plugin", "Plugin"
+
+    class Transport(models.TextChoices):
+        HTTP = "http", "HTTP"
+        STDIO = "stdio", "Stdio (local command)"
+
+    class Status(models.TextChoices):
+        UNTESTED = "untested", "Not tested"
+        OK = "ok", "Reachable"
+        ERROR = "error", "Error"
+        STORED = "stored", "Stored only"
+
+    user = models.ForeignKey(
+        "auth.User", related_name="connectors", on_delete=models.CASCADE
+    )
+    kind = models.CharField(max_length=10, choices=Kind, default=Kind.MCP)
+    name = models.CharField(max_length=80)
+    description = models.CharField(max_length=300, blank=True, default="")
+    transport = models.CharField(
+        max_length=10, choices=Transport, default=Transport.HTTP
+    )
+    url = models.URLField(max_length=500, blank=True, default="")
+    command = models.CharField(max_length=500, blank=True, default="")
+    args = models.JSONField(default=list, blank=True)
+    enabled = models.BooleanField(default=True)
+    status = models.CharField(max_length=10, choices=Status, default=Status.UNTESTED)
+    tools_count = models.PositiveIntegerField(null=True, blank=True)
+    last_error = models.CharField(max_length=300, blank=True, default="")
+    last_checked_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ("created_at", "pk")
+
+    def __str__(self):
+        return f"{self.kind}: {self.name}"
