@@ -1,4 +1,4 @@
-import type { AuditEntry, Automation, AutomationInput, ProviderChoice, ProviderResult, Agent, ApprovalItem, ManagedAgent, RunDetail, RunSummary, Session, Task } from './types'
+import type { AuditEntry, Automation, AutomationChatReply, AutomationInput, ProviderChoice, ProviderResult, Agent, ApprovalItem, ManagedAgent, RunDetail, RunSummary, Session, Task } from './types'
 
 export type Decision = 'approve' | 'reject'
 
@@ -271,6 +271,22 @@ export const api = {
   },
   async runAutomation(id: number): Promise<RunDetail> {
     return detail(await request('/automations/' + id + '/run/', undefined, {}))
+  },
+  async automationChat(message: string, automationId: number | null): Promise<AutomationChatReply> {
+    const body = automationId === null ? { message } : { message, automation_id: automationId }
+    const data = await request('/automation-chat/', undefined, body)
+    if (!data || typeof data !== 'object') throw new ApiError(200, invalidData)
+    const row = data as Record<string, unknown>
+    if (typeof row.reply !== 'string' ||
+      (row.mode !== 'provider' && row.mode !== 'local-parser') ||
+      (row.provider !== null && typeof row.provider !== 'string') ||
+      (row.model !== null && typeof row.model !== 'string') ||
+      (row.action !== 'created' && row.action !== 'updated' && row.action !== 'clarify') ||
+      !(row.automation === null || isAutomation(row.automation)) ||
+      !Array.isArray(row.changes) || !row.changes.every(change => typeof change === 'string')) {
+      throw new ApiError(200, invalidData)
+    }
+    return row as unknown as AutomationChatReply
   },
   async managedAgents(signal?: AbortSignal): Promise<ManagedAgent[]> {
     const data = await request('/agents/manage/', signal)

@@ -34,7 +34,7 @@ export type Session = { csrfToken: string; oauth: OAuthStatus } & (
   | { authenticated: false; username: null }
 )
 
-export type WorkspaceView = 'workflow' | 'automations' | 'executions' | 'agents' | 'providers' | 'audit'
+export type WorkspaceView = 'workflow' | 'chat' | 'automations' | 'executions' | 'agents' | 'providers' | 'audit'
 export interface Usage {
   prompt_tokens?: number | null
   completion_tokens?: number | null
@@ -65,3 +65,13 @@ export interface Automation {
   created_at: string; updated_at: string
 }
 export type AutomationInput = Pick<Automation, 'name' | 'goal' | 'steps' | 'model' | 'trigger' | 'enabled'>
+
+export interface AutomationChatReply {
+  reply: string
+  mode: 'provider' | 'local-parser'
+  provider: string | null
+  model: string | null
+  action: 'created' | 'updated' | 'clarify'
+  automation: Automation | null
+  changes: string[]
+}

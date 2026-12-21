@@ -49,6 +49,7 @@ const paths: Record<string, string[]> = {
   'circle-help': ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM9 9a3 3 0 0 1 6 0c0 2-3 3-3 5m0 3h.01'],
   'braces': ['M8 3H6v6l-3 3 3 3v6h2m8-18h2v6l3 3-3 3v6h-2'],
   'send': ['m3 3 19 9-19 9 3-9-3-9Zm3 9h16'],
+  'message-circle': ['M21 11.5a8.5 8.5 0 0 1-12.4 7.5L3 21l2-5.6A8.5 8.5 0 1 1 21 11.5Z'],
   'network': ['M9 2h6v6H9zM2 16h6v6H2zM16 16h6v6h-6zM12 8v4H5v4m7-4h7v4'],
 }
 const aliases: Record<string, string> = {

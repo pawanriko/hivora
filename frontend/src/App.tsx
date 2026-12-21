@@ -9,6 +9,7 @@ import { useWorkflow } from './useWorkflow'
 import { api, ApiError } from './api'
 import { Providers, Audit } from './Operations'
 import { Automations } from './Automations'
+import { AutomationChat } from './AutomationChat'
 import { totalTokens, tokenBreakdown } from './usage'
 import type { RunDetail, Usage, WorkspaceView } from './types'
 import './app.css'
@@ -250,6 +251,7 @@ function RunSummary({ run, step, busy, onDecide }: {
 
 const views = {
   workflow: { title: 'Workflow canvas', icon: 'network', description: '' },
+  chat: { title: 'Automation chat', icon: 'message-circle', description: 'Bol ke automation banao, bol ke edit karo' },
   agents: { title: 'Agent management', icon: 'layers', description: 'Manage your specialist catalogue' },
   automations: { title: 'Automations', icon: 'zap', description: 'Saved workflows you can run or schedule' },
   executions: { title: 'Execution history', icon: 'history', description: 'Previous workflow runs' },
@@ -365,7 +367,7 @@ export default function App() {
   useEffect(() => {
     function keydown(event: KeyboardEvent) {
       if (event.defaultPrevented || event.repeat) return
-      if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+      if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && view === 'workflow') {
         event.preventDefault()
         if (!workflow.busy && !workflow.loading && workflow.catalogue === 'ready' &&
           workflow.agents.some(a => a.slug === 'orchestrator') && step === null) {
@@ -436,7 +438,8 @@ export default function App() {
           </div>
           <RunSummary key={run?.id ?? 'empty'} run={run} step={step} busy={workflow.busy} onDecide={workflow.decide} />
 
-        </> : view === 'automations' ? <Automations agents={catalogueAgents} onRun={id => void openRun(id)} />
+        </> : view === 'chat' ? <AutomationChat onOpenAutomations={() => changeView('automations')} />
+          : view === 'automations' ? <Automations agents={catalogueAgents} onRun={id => void openRun(id)} />
           : view === 'agents' ? <AgentManager agents={workflow.managedAgents} loading={workflow.agentsLoading}
           error={workflow.agentError} busy={workflow.busy} onRefresh={() => void workflow.reloadManagedAgents()} onSave={saveAgent} />
           : view === 'providers' ? <Providers />
