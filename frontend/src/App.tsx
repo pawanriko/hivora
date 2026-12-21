@@ -120,7 +120,7 @@ function RunSummary({ run, step, busy, onDecide }: {
       </div>
       <div className="metric"><span>Tasks</span><strong>{done} <small>/ {total}</small></strong></div>
       <div className="metric"><span>Time</span><strong>{duration(run)}</strong></div>
-      <div className="metric" title="Phase 1 uses mock outputs and reports no model cost."><span>Cost</span><strong>{run ? 'N/A' : '—'}</strong></div>
+      <div className="metric" title="Provider costs are not reported by the API."><span>Cost</span><strong>{run ? 'N/A' : '—'}</strong></div>
     </div>
     {expanded && run && step === null && <div className="result-details">
       <div className="result-section">

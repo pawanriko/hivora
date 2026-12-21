@@ -100,7 +100,7 @@ export function useWorkflow() {
   const activeId = run && (run.status === 'queued' || run.status === 'running') ? run.id : null
 
   useEffect(() => {
-    // Phase 1 normally returns a completed run. Only poll real in-flight work.
+    // Poll queued and running jobs until they reach a terminal status.
     if (activeId === null || busy) return
     const controller = new AbortController()
     const { signal } = controller
