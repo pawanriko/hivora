@@ -12,4 +12,4 @@ The main modules are
 
 Run `python manage.py test` with a local Django secret configured. Tests mock provider calls. Run `python scripts/check_sqlite_concurrency.py` for a disposable file-backed SQLite concurrency check.
 
-The local API is intended for loopback use. Hosted data access requires a Django staff session. For an approved hosted setup, configure a trusted same-origin proxy and CSRF, use a free PostgreSQL database with TLS, and run migrations and `seed_agents` before serving traffic.
+The local API is intended for loopback use. Data access requires the configured single-owner Django session, with CSRF protection for writes. The included Render configuration serves the frontend and API on one HTTPS origin, uses PostgreSQL with TLS, and runs migrations, create-only agent seeding and owner bootstrap before serving traffic.
