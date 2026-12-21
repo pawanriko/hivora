@@ -1,4 +1,4 @@
-import type { Agent, ApprovalItem, ManagedAgent, RunDetail, RunSummary, Session, Task } from './types'
+import type { AuditEntry, ProviderChoice, ProviderResult, Agent, ApprovalItem, ManagedAgent, RunDetail, RunSummary, Session, Task } from './types'
 
 export type Decision = 'approve' | 'reject'
 
@@ -39,14 +39,14 @@ function errorMessage(status: number, data: unknown): string {
 const invalidData = 'Unexpected API response. Check VITE_API_URL and the Django server.'
 
 async function request(
-  path: string, signal?: AbortSignal, body?: object, method = body ? 'POST' : 'GET',
+  path: string, signal?: AbortSignal, body?: object, method = body ? 'POST' : 'GET', download?: 'md' | 'json',
 ): Promise<unknown> {
   const url = base + path
   if (new URL(url, location.href).origin !== location.origin) {
     throw new ApiError(0, 'Set VITE_API_URL to /api on this site. Cross-origin sign-in is disabled.')
   }
 
-  const headers: Record<string, string> = { Accept: 'application/json' }
+  const headers: Record<string, string> = { Accept: download ? '*/*' : 'application/json' }
   const token = csrfToken
   if (body) headers['Content-Type'] = 'application/json'
   if (method !== 'GET') {
@@ -75,6 +75,12 @@ async function request(
         !path.startsWith('/auth/') && token && token === csrfToken && !signal?.aborted) {
       csrfToken = ''
       window.dispatchEvent(new Event(sessionExpired))
+    }
+    if (download && response.ok) {
+      const type = response.headers.get('content-type')?.split(';')[0]
+      const expected = download === 'md' ? 'text/markdown' : 'application/json'
+      if (type !== expected) throw new ApiError(200, invalidData)
+      return await response.blob()
     }
     const data: unknown = await response.json().catch(error => {
       if (error instanceof SyntaxError) return null
@@ -116,8 +122,36 @@ function isAgent(value: unknown): value is Agent {
     typeof value.enabled === 'boolean' && Number.isSafeInteger(value.sort_order)
 }
 
+function count(value: unknown): boolean {
+  return value == null || (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0)
+}
+
+function usage(row: Record<string, unknown>): boolean {
+  return count(row.prompt_tokens) && count(row.completion_tokens) &&
+    count(row.known_prompt_tokens) && count(row.known_completion_tokens) && count(row.usage_calls)
+}
+
+function isAuditEntry(entry: unknown): entry is AuditEntry {
+  return isRow(entry) && strings(entry, 'event', 'created_at') &&
+    !!entry.details && typeof entry.details === 'object' && !Array.isArray(entry.details)
+}
+
+function isSmokeResult(value: unknown): value is ProviderResult {
+  if (!value || typeof value !== 'object') return false
+  const row = value as Record<string, unknown>
+  const error = row.error
+  return typeof row.ok === 'boolean' && usage(row) &&
+    (row.provider === null || typeof row.provider === 'string') &&
+    (row.model === null || typeof row.model === 'string') &&
+    (row.latency_ms === null || (typeof row.latency_ms === 'number' && row.latency_ms >= 0)) &&
+    (row.ok ? error === null : !!error && typeof error === 'object' &&
+      'message' in error && typeof error.message === 'string' &&
+      'code' in error && typeof error.code === 'string' &&
+      'http_status' in error && count(error.http_status))
+}
+
 function isSummary(value: unknown): value is RunSummary {
-  return isRow(value) && strings(value, 'goal', 'created_at') && timestamp(value.finished_at) &&
+  return isRow(value) && usage(value) && strings(value, 'goal', 'created_at') && timestamp(value.finished_at) &&
     typeof value.status === 'string' && ['queued', 'running', 'done', 'failed'].includes(value.status)
 }
 
@@ -127,7 +161,7 @@ function isApproval(value: unknown): value is ApprovalItem {
 }
 
 function isTask(value: unknown): value is Task {
-  return isRow(value) && isAgent(value.agent) && strings(value, 'title', 'instruction', 'output') &&
+  return isRow(value) && usage(value) && isAgent(value.agent) && strings(value, 'title', 'instruction', 'output') &&
     Number.isSafeInteger(value.wave) && Number.isSafeInteger(value.sort_order) &&
     timestamp(value.started_at) && timestamp(value.finished_at) &&
     typeof value.status === 'string' && ['pending', 'working', 'done', 'failed', 'skipped'].includes(value.status)
@@ -170,6 +204,32 @@ function isManagedAgent(value: unknown): value is ManagedAgent {
 type AgentInput = Omit<ManagedAgent, 'id'>
 
 export const api = {
+  async smoke(provider: ProviderChoice, signal?: AbortSignal): Promise<ProviderResult> {
+    const data = await request('/providers/smoke/', signal, { provider })
+    if (!isSmokeResult(data)) throw new ApiError(200, invalidData)
+    return data
+  },
+  async audit(offset: number, signal?: AbortSignal): Promise<AuditEntry[]> {
+    const data = await request('/audit/?limit=50&offset=' + offset, signal)
+    if (!Array.isArray(data) || !data.every(isAuditEntry)) throw new ApiError(200, invalidData)
+    return data
+  },
+  async events(id: number, cursor: string, signal: AbortSignal) {
+    const query = cursor ? '?cursor=' + encodeURIComponent(cursor) : ''
+    const data = await request('/runs/' + id + '/events/' + query, signal)
+    if (!data || typeof data !== 'object' || !('cursor' in data) ||
+        typeof data.cursor !== 'string' || !data.cursor || !('run' in data)) {
+      throw new ApiError(200, invalidData)
+    }
+    const run = data.run === null ? null : detail(data.run)
+    if (run && run.id !== id) throw new ApiError(200, invalidData)
+    return { run, cursor: data.cursor }
+  },
+  async exportRun(id: number, format: 'json' | 'md', signal: AbortSignal): Promise<Blob> {
+    const data = await request('/runs/' + id + '/export/?format=' + format, signal, undefined, 'GET', format)
+    if (!(data instanceof Blob) || data.size === 0) throw new ApiError(200, invalidData)
+    return data
+  },
   session: (signal?: AbortSignal) => auth('session', signal),
   login: (username: string, password: string, signal?: AbortSignal) =>
     auth('login', signal, { username, password }),

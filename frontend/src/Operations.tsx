@@ -1,0 +1,130 @@
+import { useEffect, useRef, useState } from 'react'
+import { api } from './api'
+import { Icon } from './Icon'
+import { tokenCount, totalTokens } from './usage'
+import type { AuditEntry, ProviderChoice, ProviderResult } from './types'
+import './operations.css'
+
+function problem(error: unknown) {
+  return error instanceof Error ? error.message : 'Request failed. Check your connection and try again.'
+}
+
+export function Providers() {
+  const [provider, setProvider] = useState<ProviderChoice>('auto')
+  const [result, setResult] = useState<ProviderResult | null>(null)
+  const [error, setError] = useState('')
+  const [pending, setPending] = useState(false)
+  const current = useRef<AbortController | null>(null)
+  useEffect(() => () => current.current?.abort(), [])
+
+  async function test() {
+    if (current.current) return
+    const controller = new AbortController()
+    current.current = controller
+    setPending(true)
+    setResult(null)
+    setError('')
+    try {
+      const response = await api.smoke(provider, controller.signal)
+      if (!controller.signal.aborted) setResult(response)
+    } catch (err) {
+      if (!controller.signal.aborted) setError(problem(err))
+    } finally {
+      current.current = null
+      if (!controller.signal.aborted) setPending(false)
+    }
+  }
+
+  return <section className="ops-view" aria-label="Provider check">
+    <div className="ops-card">
+      <h2>Test a connection</h2>
+      <p>Send a short test prompt using the server’s API keys. This uses provider quota.</p>
+      <div className="ops-controls">
+        <label>Provider
+          <select disabled={pending} value={provider} onChange={e => {
+            setProvider(e.target.value as ProviderChoice)
+            setResult(null)
+            setError('')
+          }}>
+            <option value="auto">Auto</option>
+            <option value="groq">Groq</option>
+            <option value="gemini">Gemini</option>
+          </select>
+        </label>
+        <button type="button" onClick={test} disabled={pending}>
+          <Icon name="activity" size={16} />{pending ? 'Testing…' : 'Test provider'}
+        </button>
+      </div>
+      {error && <p role="alert">{error}</p>}
+      {result && <div className="ops-result" role={result.ok ? 'status' : 'alert'}>
+        <h3><Icon name={result.ok ? 'check-circle' : 'alert-circle'} size={17} />
+          {result.ok ? 'Connection verified' : 'Connection failed'}
+        </h3>
+        {result.error && <p>{result.error.message} ({result.error.code}
+          {result.error.http_status != null && ` · HTTP ${result.error.http_status}`})</p>}
+        <dl>
+          <dt>Provider</dt><dd>{result.provider || 'not reported'}</dd>
+          <dt>Model</dt><dd>{result.model || 'not reported'}</dd>
+          <dt>Latency</dt><dd>{result.latency_ms == null ? 'not reported' : result.latency_ms + ' ms'}</dd>
+          <dt>Prompt tokens</dt><dd>{tokenCount(result.prompt_tokens)}</dd>
+          <dt>Completion tokens</dt><dd>{tokenCount(result.completion_tokens)}</dd>
+          <dt>Total tokens</dt><dd>{totalTokens(result)}</dd>
+        </dl>
+      </div>}
+    </div>
+  </section>
+}
+
+export function Audit() {
+  const [entries, setEntries] = useState<AuditEntry[]>([])
+  const [pending, setPending] = useState(true)
+  const [error, setError] = useState('')
+  const [more, setMore] = useState(false)
+  const [page, setPage] = useState({ offset: 0 })
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
+    setPending(true)
+    setError('')
+    void api.audit(page.offset, signal).then(items => {
+      if (signal.aborted) return
+      setEntries(previous => {
+        if (!page.offset) return items
+        const known = new Set(previous.map(item => item.id))
+        return [...previous, ...items.filter(item => !known.has(item.id))]
+      })
+      setMore(items.length === 50)
+    }).catch(err => {
+      if (!signal.aborted) setError(problem(err))
+    }).finally(() => {
+      if (!signal.aborted) setPending(false)
+    })
+    return () => controller.abort()
+  }, [page])
+
+  return <section className="ops-view" aria-label="Audit log" aria-busy={pending}>
+    <div className="ops-audit">
+      <header><h2>Recent activity</h2>
+        <button type="button" onClick={() => setPage({ offset: 0 })} disabled={pending}>
+          <Icon name="refresh-cw" size={14} /> Refresh
+        </button>
+      </header>
+      {error && <p role="alert">{error}</p>}
+      {!entries.length && !pending && !error && <p>No activity recorded yet.</p>}
+      {entries.map(item => <details key={item.id}>
+        <summary>
+          <span>#{item.id}</span>
+          <strong>{item.event}</strong>
+          <time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time>
+          <Icon name="chevron-down" size={15} />
+        </summary>
+        <pre>{JSON.stringify(item.details, null, 2)}</pre>
+      </details>)}
+      {pending && <p role="status">Loading activity…</p>}
+      {more && !pending && <button type="button" onClick={() => setPage({ offset: error ? page.offset : page.offset + 50 })}>
+        {error ? 'Retry' : 'Load more'}
+      </button>}
+    </div>
+  </section>
+}

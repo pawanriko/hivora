@@ -6,7 +6,10 @@ import { AgentManager } from './AgentManager'
 import { useAuth } from './Auth'
 import { DEFAULT_AGENTS, getNode, getStatuses } from './graph'
 import { useWorkflow } from './useWorkflow'
-import type { RunDetail } from './types'
+import { api, ApiError } from './api'
+import { Providers, Audit } from './Operations'
+import { totalTokens, tokenBreakdown } from './usage'
+import type { RunDetail, Usage, WorkspaceView } from './types'
 import './app.css'
 
 const themes = [
@@ -71,10 +74,30 @@ function duration(run: RunDetail | null) {
   return ms < 1000 ? '<1 s' : `${(ms / 1000).toFixed(1)} s`
 }
 function report(run: RunDetail) {
+  // Do not allow text copied from a model or user to become active Markdown.
+  const code = (text: string) => text.split(/\r\n|\r|\n/).map(line => '    ' + line).join('\n')
+  const counted = (total: number | null | undefined, known: number | null | undefined) =>
+    total == null ? (known == null ? 'not reported' : `not reported (reported subtotal: ${known})`) : String(total)
+  const usage = (record: Usage) => [
+    '- Prompt tokens: ' + counted(record.prompt_tokens, record.known_prompt_tokens),
+    '- Completion tokens: ' + counted(record.completion_tokens, record.known_completion_tokens),
+    '- Total tokens: ' + totalTokens(record),
+    '- Recorded logical provider calls: ' + (record.usage_calls ?? 'not reported'),
+  ]
   return [
-    `# Hivora run #${run.id}`, '', '## Goal', run.goal, '', '## Result', run.final_result,
-    '', '## Tasks', ...run.tasks.map(t => `- Wave ${t.wave} · ${t.agent.name}: ${t.title} (${t.status})\n  ${t.output.replaceAll('\n', '\n  ')}`),
-    '', '## Approvals', ...run.approvals.map(a => `- [${a.status}] ${a.action}`),
+    `# Hivora run #${run.id}`, '',
+    '- Status: ' + run.status, '- Created: ' + run.created_at, '- Finished: ' + (run.finished_at ?? 'not finished'),
+    ...usage(run), '', '## Goal', '', code(run.goal), '', '## Result', '', code(run.final_result || '(no result yet)'),
+    '', '## Tasks', ...(run.tasks.length ? run.tasks.flatMap(t => [
+      '', `### Task #${t.id} · Wave ${t.wave}`, '', '- Status: ' + t.status,
+      '- Started: ' + (t.started_at ?? 'not started'), '- Finished: ' + (t.finished_at ?? 'not finished'),
+      ...usage(t), '', 'Agent:', '', code(t.agent.name), '', 'Title:', '', code(t.title),
+      '', 'Instruction:', '', code(t.instruction), '', 'Output:', '', code(t.output || '(no output yet)'),
+    ]) : ['', 'No tasks recorded.']),
+    '', '## Approvals', '', 'Decisions are records only.',
+    ...(run.approvals.length ? run.approvals.flatMap(a => [
+      '', `### Approval #${a.id}`, '', '- Status: ' + a.status, '- Created: ' + a.created_at, '', code(a.action),
+    ]) : ['', 'No approvals recorded.']),
   ].join('\n') + '\n'
 }
 
@@ -84,6 +107,9 @@ function RunSummary({ run, step, busy, onDecide }: {
 }) {
   const [expanded, setExpanded] = useState(true)
   const [notice, setNotice] = useState('')
+  const [downloading, setDownloading] = useState(false)
+  const downloadRequest = useRef<AbortController | null>(null)
+  useEffect(() => () => downloadRequest.current?.abort(), [])
   useEffect(() => {
     if (!notice) return
     const timer = setTimeout(() => setNotice(''), 3500)
@@ -98,12 +124,32 @@ function RunSummary({ run, step, busy, onDecide }: {
     try { await navigator.clipboard.writeText(report(run)); setNotice('Report copied') }
     catch { setNotice('Clipboard unavailable. Use Download report.') }
   }
-  function download() {
-    if (!run) return
-    const url = URL.createObjectURL(new Blob([report(run)], { type: 'text/markdown;charset=utf-8' }))
-    const link = document.createElement('a')
-    link.href = url; link.download = `hivora-run-${run.id}.md`; link.click()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  async function download(format: 'json' | 'md') {
+    if (!run || downloadRequest.current) return
+    const request = new AbortController()
+    downloadRequest.current = request
+    setDownloading(true)
+    setNotice('')
+    try {
+      const file = await api.exportRun(run.id, format, request.signal).catch(err => {
+        // Older servers only offered the client-side Markdown report.
+        if (format !== 'md' || !(err instanceof ApiError) || ![404, 405].includes(err.status)) throw err
+        setNotice('Server export unavailable. Downloaded the displayed snapshot.')
+        return new Blob([report(run)], { type: 'text/markdown;charset=utf-8' })
+      })
+      if (request.signal.aborted) return
+      const url = URL.createObjectURL(file)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `hivora-run-${run.id}.${format}`
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+    } catch (error) {
+      if (!request.signal.aborted) setNotice(error instanceof Error ? error.message : 'Download failed.')
+    } finally {
+      downloadRequest.current = null
+      if (!request.signal.aborted) setDownloading(false)
+    }
   }
   return <section className="run-summary" aria-label="Run summary">
     <div className="summary-heading">
@@ -122,13 +168,21 @@ function RunSummary({ run, step, busy, onDecide }: {
       </div>
       <div className="metric"><span>Tasks</span><strong>{done} <small>/ {total}</small></strong></div>
       <div className="metric"><span>Time</span><strong>{duration(run)}</strong></div>
-      <div className="metric" title="Provider costs are not reported by the API."><span>Cost</span><strong>{run ? 'N/A' : '—'}</strong></div>
+      <div className="metric metric-tokens"><span>Total tokens</span>
+        <strong>{run ? totalTokens(run) : '—'}</strong>
+        {run && <span>{tokenBreakdown(run)}</span>}
+      </div>
     </div>
     {expanded && run && step === null && <div className="result-details">
       <div className="result-section">
         <div className="result-heading"><h3>Final result</h3><div className="report-actions">
           <button type="button" onClick={copy} disabled={step !== null}><Icon name="copy" size={14} /> Copy report</button>
-          <button type="button" onClick={download} disabled={step !== null}><Icon name="download" size={14} /> Download report</button>
+          <button type="button" aria-label="Download report" title="Download Markdown report" onClick={() => void download('md')} disabled={downloading}>
+            <Icon name="download" size={14} /> Markdown
+          </button>
+          <button type="button" aria-label="Download JSON" title="Download JSON" onClick={() => void download('json')} disabled={downloading}>
+            <Icon name="download" size={14} /> JSON
+          </button>
         </div></div>
         <pre>{step !== null ? 'Result will appear after the wave replay.' : run.final_result || 'No result yet.'}</pre>
       </div>
@@ -149,13 +203,21 @@ function RunSummary({ run, step, busy, onDecide }: {
   </section>
 }
 
+const views = {
+  workflow: { title: 'Workflow canvas', icon: 'network', description: '' },
+  agents: { title: 'Agent management', icon: 'layers', description: 'Manage your specialist catalogue' },
+  executions: { title: 'Execution history', icon: 'history', description: 'Previous workflow runs' },
+  providers: { title: 'Providers', icon: 'activity', description: 'Check model access and usage' },
+  audit: { title: 'Audit log', icon: 'list-checks', description: 'Owner activity, newest first' },
+}
+
 export default function App() {
-  const workflow = useWorkflow()
+  const [view, setView] = useState<WorkspaceView>('workflow')
+  const workflow = useWorkflow(view === 'workflow')
   const { username, logout, loggingOut } = useAuth()
   const [theme, setTheme] = useState<Theme>(initialTheme)
   const [leftCollapsed, setLeftCollapsed] = useState(() => readSetting('sidebar') === 'closed')
   const [rightCollapsed, setRightCollapsed] = useState(() => readSetting('inspector') === 'closed')
-  const [view, setView] = useState<'workflow' | 'executions' | 'agents'>('workflow')
   const [toast, setToast] = useState('')
   const [selected, setSelected] = useState('orchestrator')
   const [step, setStep] = useState<number | null>(null)
@@ -239,6 +301,7 @@ export default function App() {
     if (next === view) return
     if (view === 'agents' && document.querySelector('.agent-form[data-dirty="true"]') &&
       !window.confirm('Discard unsaved agent changes?')) return
+    if (next === 'executions' && run && ['running', 'queued'].includes(run.status)) void workflow.refreshHistory()
     setView(next)
   }
   function revealCanvas() {
@@ -300,9 +363,9 @@ export default function App() {
       <main className="workspace-main">
         <div className="workspace-header" ref={canvasHeader}>
           <div className="workspace-name">
-            <div className="workspace-icon"><Icon name={view === 'workflow' ? 'network' : view === 'agents' ? 'layers' : 'history'} size={21} /></div>
-            <div><h1>{view === 'workflow' ? 'Workflow canvas' : view === 'agents' ? 'Agent management' : 'Execution history'}</h1>
-              <p>{view === 'workflow' ? `${agents.length + 2} nodes · ${agents.length} agents` : view === 'agents' ? 'Manage your specialist catalogue' : 'Previous workflow runs'}</p>
+            <div className="workspace-icon"><Icon name={views[view].icon} size={21} /></div>
+            <div><h1>{views[view].title}</h1>
+              <p>{view === 'workflow' ? `${agents.length + 2} nodes · ${agents.length} agents` : views[view].description}</p>
             </div>
           </div>
           <div className="connection" title={seeded ? 'Agent catalogue loaded from Django' : 'Connect and seed the Django API'}>
@@ -331,6 +394,8 @@ export default function App() {
 
         </> : view === 'agents' ? <AgentManager agents={workflow.managedAgents} loading={workflow.agentsLoading}
           error={workflow.agentError} busy={workflow.busy} onRefresh={() => void workflow.reloadManagedAgents()} onSave={saveAgent} />
+          : view === 'providers' ? <Providers />
+          : view === 'audit' ? <Audit />
           : <History runs={workflow.runs} loading={workflow.historyLoading} onOpen={id => void openRun(id)}
           onRefresh={() => void workflow.refreshHistory()} error={workflow.historyError}
           hasMore={workflow.hasMore} onMore={() => void workflow.loadMoreHistory()}

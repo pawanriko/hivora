@@ -10,7 +10,7 @@ type ActiveRequest = { controller: AbortController; kind: 'open' | 'write' }
 type AgentData = Omit<ManagedAgent, 'id'>
 type AgentChanges = Partial<Omit<AgentData, 'slug'>>
 
-export function useWorkflow() {
+export function useWorkflow(watchRun: boolean) {
   const [agents, setAgents] = useState<Agent[]>([])
   const [managedAgents, setManagedAgents] = useState<ManagedAgent[]>([])
   const [agentsLoading, setAgentsLoading] = useState(false)
@@ -127,31 +127,67 @@ export function useWorkflow() {
     return () => { clearTimeout(timer); history.current?.abort() }
   }, [refreshHistory, search])
 
+  const latestHistory = useRef(refreshHistory)
+  useEffect(() => { latestHistory.current = refreshHistory }, [refreshHistory])
   const activeId = run && (run.status === 'queued' || run.status === 'running') ? run.id : null
   useEffect(() => {
-    if (activeId === null || busy) return
+    if (activeId === null || busy || !watchRun) return
     const controller = new AbortController()
     const { signal } = controller
     let timer: ReturnType<typeof setTimeout>
+    let cursor = ''
+    let fallback = false
+    let failures = 0
+    let readError = ''
     const poll = async () => {
+      if (signal.aborted || current.current) return
       try {
-        const updated = await api.run(activeId, signal)
-        if (signal.aborted || current.current) return
-        setRun(updated)
-        if (updated.status === 'done' || updated.status === 'failed') {
-          void refreshHistory()
-          return
+        let updated: RunDetail | null
+        if (fallback) {
+          updated = await api.run(activeId, signal)
+        } else {
+          const event = await api.events(activeId, cursor, signal)
+          cursor = event.cursor
+          updated = event.run
         }
-        timer = setTimeout(poll, 1500)
+        if (signal.aborted || current.current) return
+        failures = 0
+        if (readError) {
+          const recovered = readError
+          readError = ''
+          setError(previous => previous === recovered ? null : previous)
+        }
+        if (updated) {
+          setRun(updated)
+          if (updated.status === 'done' || updated.status === 'failed') {
+            void latestHistory.current()
+            return
+          }
+        }
+        // One in-flight read. A short gap also bounds a server returning
+        // repeated empty responses instead of holding the cursor open.
+        timer = setTimeout(poll, fallback ? 1500 : updated ? 100 : 750)
       } catch (err) {
-        if (!signal.aborted && !current.current) {
+        if (signal.aborted || current.current) return
+        if (err instanceof ApiError && [401, 403].includes(err.status)) return
+        if (!fallback) {
+          fallback = true
+          timer = setTimeout(poll, 1500)
+        } else if (err instanceof ApiError && err.status === 404) {
           setError(message(err) + ' Reopen the run from Executions to resume updates.')
+        } else {
+          // Render can briefly return a gateway error on spin-up. Retry only
+          // the read, keeping the last snapshot and never resubmitting work.
+          readError = message(err) + ' Reconnecting to run updates…'
+          setError(readError)
+          failures++
+          timer = setTimeout(poll, Math.min(1500 * 2 ** Math.min(failures - 1, 2), 5000))
         }
       }
     }
-    timer = setTimeout(poll, 1500)
+    void poll()
     return () => { clearTimeout(timer); controller.abort() }
-  }, [activeId, busy, refreshHistory])
+  }, [activeId, busy, watchRun])
 
   async function perform(kind: ActiveRequest['kind'], work: (signal: AbortSignal) => Promise<void>) {
     if (current.current?.kind === 'write') return false

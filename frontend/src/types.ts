@@ -6,14 +6,14 @@ export interface Agent {
   id: number; name: string; slug: string; role: string; description: string
   model: string; icon: string; color: string; enabled: boolean; sort_order: number
 }
-export interface Task {
+export interface Task extends Usage {
   id: number; agent: Agent; title: string; instruction: string; status: TaskStatus
   output: string; wave: number; sort_order: number; started_at: string | null; finished_at: string | null
 }
 export interface ApprovalItem {
   id: number; run: number; action: string; status: ApprovalStatus; created_at: string
 }
-export interface RunSummary {
+export interface RunSummary extends Usage {
   id: number; goal: string; status: RunStatus; created_at: string; finished_at: string | null
 }
 export interface RunDetail extends RunSummary {
@@ -32,3 +32,26 @@ export type Session = { csrfToken: string } & (
   | { authenticated: true; username: string }
   | { authenticated: false; username: null }
 )
+
+export type WorkspaceView = 'workflow' | 'executions' | 'agents' | 'providers' | 'audit'
+export interface Usage {
+  prompt_tokens?: number | null
+  completion_tokens?: number | null
+  known_prompt_tokens?: number | null
+  known_completion_tokens?: number | null
+  usage_calls?: number
+}
+export type ProviderChoice = 'auto' | 'groq' | 'gemini'
+export interface ProviderResult extends Usage {
+  ok: boolean
+  provider: string | null
+  model: string | null
+  latency_ms: number | null
+  error: { code: string; message: string; http_status: number | null } | null
+}
+export interface AuditEntry {
+  id: number
+  event: string
+  created_at: string
+  details: Record<string, unknown>
+}

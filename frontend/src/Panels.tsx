@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
-import type { Agent, RunDetail, RunSummary, NodeInfo, NodeStatus } from './types'
+import type { Agent, RunDetail, RunSummary, NodeInfo, NodeStatus, WorkspaceView } from './types'
 import { Icon } from './Icon'
+import { tokenCount, tokenBreakdown, totalTokens } from './usage'
 import './panels.css'
 
 type SidebarProps = {
@@ -13,8 +14,8 @@ type SidebarProps = {
   onSelect: (id: string) => void
   collapsed: boolean
   onToggle: () => void
-  view: 'workflow' | 'executions' | 'agents'
-  onView: (v: 'workflow' | 'executions' | 'agents') => void
+  view: WorkspaceView
+  onView: (v: WorkspaceView) => void
   busy: boolean
 }
 
@@ -106,6 +107,7 @@ export function History({
                 <Icon name="chevron-right" size={15} />
               </button>
               <div className="hp-run-actions">
+                <span className="hp-run-usage">Total tokens {totalTokens(run)} · {tokenBreakdown(run)}</span>
                 <button type="button" aria-label={`Rerun ${run.id}`} disabled={busy} onClick={() => onRerun(run.id)}>
                   <Icon name="refresh-cw" size={14} /> Rerun
                 </button>
@@ -153,6 +155,14 @@ function PanelToggle({ side, collapsed, onToggle }: {
   )
 }
 
+const destinations = [
+  ['workflow', 'Workflow', 'workflow'],
+  ['executions', 'Executions', 'history'],
+  ['agents', 'Agents', 'layers'],
+  ['providers', 'Providers', 'activity'],
+  ['audit', 'Audit', 'list-checks'],
+] as const
+
 export function Sidebar({
   agents, statuses, run, goal, setGoal, selected, onSelect, collapsed, onToggle, view, onView, busy,
 }: SidebarProps) {
@@ -164,8 +174,7 @@ export function Sidebar({
         <PanelToggle side="left" collapsed={collapsed} onToggle={onToggle} />
       </header>
       <nav aria-label="Workspace">
-        {(['workflow', 'executions', 'agents'] as const).map(page => {
-          const label = page === 'workflow' ? 'Workflow' : page === 'executions' ? 'Executions' : 'Agents'
+        {destinations.map(([page, label, icon]) => {
           return (
             <button
               type="button"
@@ -175,7 +184,7 @@ export function Sidebar({
               aria-current={page === view ? 'page' : undefined}
               onClick={() => onView(page)}
             >
-              <Icon name={page === 'workflow' ? 'workflow' : page === 'executions' ? 'history' : 'layers'} size={16} />
+              <Icon name={icon} size={16} />
               <span>{label}</span>
             </button>
           )
@@ -243,6 +252,7 @@ export function Sidebar({
 
 function Parameters({ node, run }: Pick<InspectorProps, 'run'> & { node: NodeInfo }) {
   const { agent, task } = node
+  const usage = node.kind === 'final' ? run : task
   return (
     <>
       {agent && <p className="hp-description">{agent.description}</p>}
@@ -251,6 +261,11 @@ function Parameters({ node, run }: Pick<InspectorProps, 'run'> & { node: NodeInf
         {agent && <><dt>Model</dt><dd>{agent.model}</dd></>}
         {run && <><dt>Run</dt><dd>#{run.id}</dd></>}
         {task && <><dt>Wave</dt><dd>{task.wave}</dd></>}
+        {usage && <>
+          <dt>Prompt tokens</dt><dd>{tokenCount(usage.prompt_tokens)}</dd>
+          <dt>Completion tokens</dt><dd>{tokenCount(usage.completion_tokens)}</dd>
+          <dt>Total tokens</dt><dd>{totalTokens(usage)}</dd>
+        </>}
         {node.kind === 'final' && run && (
           <>
             <dt>Tasks</dt><dd>{run.tasks.length}</dd>
@@ -286,7 +301,7 @@ function Output({ node, run }: Pick<InspectorProps, 'run'> & { node: NodeInfo })
   const output = node.kind === 'goal'
     ? { goal: run.goal }
     : node.kind === 'final'
-      ? { final_result: run.final_result, approvals: run.approvals }
+      ? { final_result: run.final_result, approvals: run.approvals, prompt_tokens: run.prompt_tokens, completion_tokens: run.completion_tokens }
       : node.task
   if (!output) return <p className="hp-description">No output yet.</p>
   const json = JSON.stringify(output, null, 2)
