@@ -2,6 +2,7 @@ from django.urls import path
 
 from . import views
 from .audit import AuditList
+from .automation_chat import AutomationChat
 from .live_views import RunEvents, RunExport
 from .models import ApprovalItem
 from .smoke_views import ProviderSmokeView
@@ -11,6 +12,7 @@ urlpatterns = [
     path("health/", views.HealthView.as_view(), name="health"),
     path("audit/", AuditList.as_view(), name="audit-list"),
     path("providers/smoke/", ProviderSmokeView.as_view(), name="provider-smoke"),
+    path("automation-chat/", AutomationChat.as_view(), name="automation-chat"),
     path("automations/", views.AutomationList.as_view(), name="automation-list"),
     path("automations/<int:pk>/", views.AutomationDetail.as_view(), name="automation-detail"),
     path("automations/<int:pk>/run/", views.AutomationRun.as_view(), name="automation-run"),

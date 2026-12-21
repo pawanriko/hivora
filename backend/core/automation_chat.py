@@ -1,0 +1,460 @@
+"""Chat agent that creates and edits automations from plain instructions.
+
+One owner-only endpoint. When a free provider key is configured the
+instruction is parsed by the existing Groq -> Gemini -> OpenRouter chain
+(``core.llm.chat``); otherwise a deterministic local parser handles clear
+English/Hinglish instructions. Either way the result goes through
+``AutomationSerializer`` validation, so paid models, unknown agent steps
+and credential-looking text are rejected exactly as on the Automations
+page. The response always says which mode produced it.
+"""
+
+import json
+import os
+import re
+
+from django.db import transaction
+from django.shortcuts import get_object_or_404
+from rest_framework import status
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from . import llm
+from .audit import record_automation
+from .llm import clean_text
+from .models import Agent, Automation
+from .queue import next_run_time
+from .serializers import _CREDENTIAL, AutomationSerializer
+
+MAX_MESSAGE_CHARS = 4000
+_PROVIDER_KEYS = ("GROQ_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY")
+
+_TRIGGERS = (
+    ("hourly", r"hourly|every\s+hour|har\s+ghante|har\s+ghanta|har\s+hour|ghante\s+ghante"),
+    ("daily", r"daily|every\s+day|har\s+din|roz(?:ana)?|pratidin|per\s+day"),
+    ("weekly", r"weekly|every\s+week|har\s+hafte|har\s+week|saptah(?:ik)?|per\s+week"),
+    ("manual", r"manual(?:ly)?|haath\s+se|khud\s+chalau"),
+)
+# A paid model named as the thing to use. Merely mentioning one inside a
+# goal ("compare gpt-5 pricing") is not a model choice and stays allowed.
+_PAID_MODEL = re.compile(
+    r"\b(?:use|using|model|provider|chalao|lagao)\b[^.!?\n]{0,40}?"
+    r"\b(?:gpt-[45][\w.-]*|claude[\w.-]*|opus|sonnet|haiku|o[134](?:-mini)?|"
+    r"openai/gpt-[45][\w.-]*|anthropic/[\w.-]+)\b",
+    re.IGNORECASE,
+)
+_PROVIDERS = ("groq", "gemini", "openrouter")
+
+
+def _provider_configured():
+    return any(os.getenv(key, "").strip() for key in _PROVIDER_KEYS)
+
+
+def _agents():
+    return list(Agent.objects.exclude(slug="orchestrator").order_by("sort_order", "pk"))
+
+
+def _matched_agents(text, agents):
+    """Agent slugs mentioned in the text, in order of first mention."""
+    low = text.lower()
+    found = []
+    for agent in agents:
+        variants = {
+            agent.slug,
+            agent.slug.replace("-", " "),
+            agent.name.lower(),
+        }
+        positions = [
+            match.start()
+            for variant in variants
+            if variant
+            for match in [re.search(r"\b" + re.escape(variant) + r"\b", low)]
+            if match
+        ]
+        if positions:
+            found.append((min(positions), agent.slug))
+    return [slug for _, slug in sorted(found)][:7]
+
+
+def _detect_trigger(text):
+    low = text.lower()
+    hits = [
+        trigger
+        for trigger, pattern in _TRIGGERS
+        if re.search(r"\b(?:" + pattern + r")\b", low)
+    ]
+    return hits
+
+
+def _clean_name(value):
+    value = value.strip(" \t\"'`:,.-")
+    value = re.sub(
+        r"\s+(?:rakho|rakh\s+do|kar\s+do|karo|please|bhai)$", "", value, flags=re.I
+    ).strip(" \t\"'`:,.-")
+    return value[:120]
+
+
+def _extract_name(text):
+    patterns = (
+        r"(?:rename(?:\s+it)?\s+to|naam\s+badal\s*(?:ke|kar)?|name\s+change\s*(?:karke|to)?)"
+        r"\s*[:\-]?\s*[\"']?([^\"'\n.!?]+)",
+        r"(?:name|naam)\s*(?:is|hai|:|=)?\s*[\"']([^\"'\n]+)[\"']",
+        r"(?:name|naam)\s*(?:is|hai|:|=)\s*([^,.\n!?]+)",
+        r"(?:call\s+it|iska\s+naam|naam)\s+[\"']?([^\"',.\n!?]+?)\s+(?:rakho|rakh\s+do|kar\s+do)\b",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, text, re.IGNORECASE)
+        if match:
+            name = _clean_name(match.group(1))
+            # "naam badal do" with nothing after it is not a name.
+            if name and name.lower() not in {"badal do", "change karo", "rakho"}:
+                return name
+    return ""
+
+
+def _extract_goal_change(text):
+    match = re.search(
+        r"(?:new\s+goal|goal\s+(?:badal\s*(?:ke|kar|do)?|change\s*(?:karke|to)?|set\s*(?:karo|to)?)|"
+        r"kaam\s+badal\s*(?:ke|kar|do)?)\s*[:\-]?\s*(.+)",
+        text,
+        re.IGNORECASE | re.DOTALL,
+    )
+    if match:
+        goal = match.group(1).strip(" \t\"'")
+        if len(goal.split()) >= 2:
+            return goal[:4000]
+    return ""
+
+
+def _derive_name(goal):
+    words = re.findall(r"[A-Za-z0-9]+", goal)
+    stop = {
+        "create", "make", "banao", "bana", "automation", "ek", "the", "a", "an",
+        "jo", "please", "daily", "roz", "weekly", "hourly", "har", "din",
+        "ghante", "hafte", "for", "to", "me", "mera", "meri", "karo",
+        "kar", "do", "hai", "aur", "and", "with", "using", "use",
+    }
+    picked = [word for word in words if word.lower() not in stop][:6]
+    if not picked:
+        return "Chat automation"
+    return " ".join(picked).capitalize()[:80]
+
+
+def _local_spec(message, automation, agents):
+    """Deterministic parser. Returns (action, fields, changes) or clarify."""
+    low = message.lower()
+    triggers = _detect_trigger(message)
+    if len(triggers) > 1:
+        return "clarify", {}, []
+    trigger = triggers[0] if triggers else None
+    mentioned = _matched_agents(message, agents)
+    name = _extract_name(message)
+    provider = next(
+        (p for p in _PROVIDERS if re.search(r"\b" + p + r"\b", low)), None
+    )
+
+    if automation is not None:
+        fields, changes = {}, []
+        if name:
+            fields["name"] = name
+            changes.append(f"name: {name}")
+        if trigger:
+            fields["trigger"] = trigger
+            changes.append(f"trigger: {trigger}")
+        goal = _extract_goal_change(message)
+        if goal:
+            fields["goal"] = goal
+            changes.append("goal updated")
+        wants_add = bool(re.search(r"\b(add|jodo|jod\s+do|shamil|lagao|laga\s+do)\b", low))
+        wants_remove = bool(re.search(r"\b(remove|hatao|hata\s+do|nikalo|nikal\s+do)\b", low))
+        if wants_add or wants_remove:
+            if not mentioned:
+                return "clarify", {}, []
+            steps = list(automation.steps or [])
+            if wants_add:
+                steps += [slug for slug in mentioned if slug not in steps]
+            if wants_remove:
+                steps = [slug for slug in steps if slug not in mentioned]
+            if steps != list(automation.steps or []):
+                fields["steps"] = steps[:7]
+                changes.append("steps: " + (", ".join(steps) or "orchestrator plans"))
+        if re.search(r"\b(disable|band\s+karo|band\s+kar\s+do|off\s+karo|rok\s+do)\b", low):
+            fields["enabled"] = False
+            changes.append("enabled: false")
+        elif re.search(r"\b(enable|chalu\s+karo|chalu\s+kar\s+do|on\s+karo)\b", low):
+            fields["enabled"] = True
+            changes.append("enabled: true")
+        if provider and re.search(
+            r"\b(use|using|model|provider|chalao|lagao|karo|kar\s+do)\b", low
+        ):
+            fields["model"] = provider
+            changes.append(f"model: {provider}")
+        if not fields:
+            return "clarify", {}, []
+        return "update", fields, changes
+
+    # Create: an edit verb with no target, or a vague ask, needs a question.
+    edit_only = bool(
+        re.search(
+            r"\b(rename|disable|enable|band\s+karo|chalu\s+karo|hatao|remove)\b", low
+        )
+    ) and not re.search(r"\b(banao|bana\s+do|create|make|new|naya|nayi)\b", low)
+    words = re.findall(r"[A-Za-z0-9]+", low)
+    vague = bool(
+        re.fullmatch(
+            r"(hi|hello|hey|namaste|help|kuch\s+(banao|karo)|automation\s+(banao|bana\s+do)|"
+            r"(create|make)\s+(an?\s+)?automation|kya\s+kar\s+sakte\s+ho)[.!? ]*",
+            low.strip(),
+        )
+    )
+    if edit_only or vague or len(words) < 3:
+        return "clarify", {}, []
+
+    goal = message.strip()
+    goal_match = re.search(
+        r"(?:goal|kaam)\s*(?:is|hai|:|=)\s*(.+)", message, re.I | re.S
+    )
+    if goal_match and len(goal_match.group(1).split()) >= 2:
+        goal = goal_match.group(1).strip()
+    fields = {
+        "name": name or _derive_name(goal),
+        "goal": goal[:4000],
+        "steps": mentioned,
+        "model": provider or "",
+        "trigger": trigger or "manual",
+        "enabled": not bool(
+            re.search(r"\b(disabled|band\s+rakho|band\s+rakhna|off\s+rakho)\b", low)
+        ),
+    }
+    changes = [
+        f"name: {fields['name']}",
+        f"trigger: {fields['trigger']}",
+        "steps: " + (", ".join(mentioned) or "orchestrator plans"),
+        f"enabled: {str(fields['enabled']).lower()}",
+    ]
+    if provider:
+        changes.append(f"model: {provider}")
+    return "create", fields, changes
+
+
+_SYSTEM = """You turn one owner instruction into an automation spec for Hivora.
+Reply with ONLY a JSON object, no markdown, with keys:
+{"action":"create"|"update"|"clarify","reply":"short friendly reply in the user's language (English/Hinglish)","name":str|null,"goal":str|null,"steps":[agent slugs]|null,"trigger":"manual"|"hourly"|"daily"|"weekly"|null,"model":str|null,"enabled":bool|null,"changes":[short strings]}
+Rules:
+- If an existing automation is given, action is "update" and only include fields that change; steps, when present, is the full new ordered list.
+- If no existing automation is given, action is "create" and name, goal, trigger, enabled must be set (steps may be [] to let the Orchestrator plan).
+- steps may only contain slugs from the provided agent list, never "orchestrator", each at most once, max 7.
+- model must be "", "groq", "gemini", "openrouter", or an allowlisted free model ID. Never a paid model.
+- If the instruction is unclear or missing the actual work, action is "clarify", reply asks one clear question, and all other fields are null.
+- Never invent credentials, API keys or external actions. The goal is text the agents will work on."""
+
+
+def _provider_spec(message, automation, agents):
+    context = {
+        "instruction": message,
+        "agents": [{"slug": a.slug, "name": a.name} for a in agents],
+        "existing_automation": (
+            {
+                "id": automation.pk,
+                "name": automation.name,
+                "goal": automation.goal,
+                "steps": automation.steps,
+                "model": automation.model,
+                "trigger": automation.trigger,
+                "enabled": automation.enabled,
+            }
+            if automation is not None
+            else None
+        ),
+    }
+    result = llm.chat(_SYSTEM, json.dumps(context))
+    text = result.text.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text)
+    spec = json.loads(text)
+    if not isinstance(spec, dict):
+        raise ValueError("provider spec is not an object")
+    allowed = {"action", "reply", "name", "goal", "steps", "trigger", "model",
+               "enabled", "changes"}
+    if set(spec) - allowed:
+        raise ValueError("provider spec has unexpected keys")
+    action = spec.get("action")
+    if action not in {"create", "update", "clarify"}:
+        raise ValueError("provider spec has no valid action")
+    if automation is None and action == "update":
+        action = "create"
+    if automation is not None and action == "create":
+        action = "update"
+    fields = {}
+    for key in ("name", "goal", "model", "trigger"):
+        value = spec.get(key)
+        if value is not None:
+            if not isinstance(value, str):
+                raise ValueError(f"provider {key} is not text")
+            fields[key] = value
+    if spec.get("steps") is not None:
+        if not isinstance(spec["steps"], list) or not all(
+            isinstance(step, str) for step in spec["steps"]
+        ):
+            raise ValueError("provider steps are not a list of slugs")
+        fields["steps"] = spec["steps"]
+    if spec.get("enabled") is not None:
+        if not isinstance(spec["enabled"], bool):
+            raise ValueError("provider enabled is not a boolean")
+        fields["enabled"] = spec["enabled"]
+    reply = spec.get("reply")
+    reply = reply.strip() if isinstance(reply, str) else ""
+    changes = spec.get("changes")
+    changes = (
+        [str(item)[:160] for item in changes if isinstance(item, str)][:10]
+        if isinstance(changes, list)
+        else []
+    )
+    if action == "create":
+        fields.setdefault("steps", [])
+        fields.setdefault("model", "")
+        fields.setdefault("trigger", "manual")
+        fields.setdefault("enabled", True)
+        if not fields.get("name") or not fields.get("goal"):
+            action = "clarify"
+    if action == "update" and not fields:
+        action = "clarify"
+    return action, fields, changes, reply, result
+
+
+def _clarify_reply(automation):
+    if automation is not None:
+        return (
+            f"'{automation.name}' me kya change karun? Bol sakte ho: "
+            "naam badal ke …, roz / har ghante / weekly kar do, "
+            "band karo / chalu karo, koi agent add ya remove karo, "
+            "ya naya goal batao."
+        )
+    return (
+        "Thoda aur batao — automation kya kaam karegi? Example: "
+        "'Roz subah tech news ka summary banao, naam Daily Tech rakho' "
+        "ya 'Har hafte exam revision notes banao with Exam Coach'."
+    )
+
+
+class AutomationChat(APIView):
+    """POST {message, automation_id?} -> create/edit/clarify, honestly labelled."""
+
+    def post(self, request):
+        data = request.data
+        if not isinstance(data, dict) or set(data) - {"message", "automation_id"}:
+            return Response(
+                {"detail": "Send {message, automation_id?} as JSON."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        message = data.get("message")
+        if not isinstance(message, str) or not message.strip():
+            return Response(
+                {"detail": "Message khali hai — automation ka kaam batao."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        message = message.strip()
+        if len(message) > MAX_MESSAGE_CHARS:
+            return Response(
+                {"detail": f"Message {MAX_MESSAGE_CHARS} characters se chhota rakho."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        # Never forward or store credential-looking text, provider or not.
+        if message != clean_text(message) or _CREDENTIAL.search(message):
+            return Response(
+                {"detail": "Credentials/API keys chat me mat bhejo — wo hissa hata ke dobara bhejo."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if _PAID_MODEL.search(message):
+            return Response(
+                {"detail": "Paid model allowed nahi hai. Groq, Gemini ya OpenRouter (free) use karo."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        automation = None
+        automation_id = data.get("automation_id")
+        if automation_id is not None:
+            if type(automation_id) is not int:
+                return Response(
+                    {"detail": "automation_id ek number hona chahiye."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            automation = get_object_or_404(Automation, pk=automation_id)
+
+        agents = _agents()
+        mode, provider, model, note = "local-parser", None, None, ""
+        if _provider_configured():
+            try:
+                action, fields, changes, reply, result = _provider_spec(
+                    message, automation, agents
+                )
+                mode, provider, model = "provider", result.provider, result.model
+            except (llm.LLMError, ValueError, TypeError):
+                action, fields, changes = _local_spec(message, automation, agents)
+                reply = ""
+                note = "Provider se jawab nahi mila, isliye local parser use kiya. "
+        else:
+            action, fields, changes = _local_spec(message, automation, agents)
+            reply = ""
+            note = "Koi provider key configured nahi hai, isliye local parser use kiya. "
+
+        if action == "clarify":
+            return Response(
+                {
+                    "reply": note + (reply or _clarify_reply(automation)),
+                    "mode": mode,
+                    "provider": provider,
+                    "model": model,
+                    "action": "clarify",
+                    "automation": (
+                        AutomationSerializer(automation).data if automation else None
+                    ),
+                    "changes": [],
+                }
+            )
+
+        serializer = AutomationSerializer(
+            automation, data=fields, partial=action == "update"
+        )
+        if not serializer.is_valid():
+            errors = serializer.errors
+            detail = next(
+                (str(items[0]) for items in errors.values() if items),
+                "Automation spec valid nahi hai.",
+            )
+            return Response(
+                {"detail": detail, "mode": mode, "action": "rejected"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        with transaction.atomic():
+            saved = serializer.save()
+            saved.next_run_at = next_run_time(saved)
+            saved.save(update_fields=["next_run_at"])
+            record_automation(
+                saved, action="created" if action == "create" else "edited"
+            )
+        if not changes:
+            changes = [f"{key}: {value}" for key, value in fields.items()]
+        if not reply:
+            if action == "create":
+                reply = (
+                    f"Automation bana diya: '{saved.name}' "
+                    f"(trigger: {saved.trigger}, "
+                    f"steps: {', '.join(saved.steps) or 'orchestrator plans'}). "
+                    "Yahi bol ke edit bhi karwa sakte ho."
+                )
+            else:
+                reply = "Ho gaya — " + "; ".join(changes) + "."
+        return Response(
+            {
+                "reply": note + reply,
+                "mode": mode,
+                "provider": provider,
+                "model": model,
+                "action": "created" if action == "create" else "updated",
+                "automation": AutomationSerializer(saved).data,
+                "changes": changes,
+            },
+            status=(
+                status.HTTP_201_CREATED if action == "create" else status.HTTP_200_OK
+            ),
+        )
