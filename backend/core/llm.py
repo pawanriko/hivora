@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import time
 from dataclasses import dataclass
 from http.client import HTTPException
@@ -12,6 +13,17 @@ GROQ_MODELS = frozenset({"openai/gpt-oss-20b", "openai/gpt-oss-120b"})
 GEMINI_MODELS = frozenset({"gemini-3.5-flash-lite", "gemini-3.8-flash"})
 DEFAULT_GROQ_MODEL = "openai/gpt-oss-20b"
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+# OpenRouter free models rotate; the free router and any ":free" variant are
+# $0 models. Paid model IDs are rejected so a typo cannot spend credits.
+DEFAULT_OPENROUTER_MODEL = "openrouter/free"
+OPENROUTER_MODELS = frozenset({DEFAULT_OPENROUTER_MODEL})
+_OPENROUTER_MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*:free$")
+
+
+def _openrouter_model_allowed(model):
+    return model == DEFAULT_OPENROUTER_MODEL or bool(
+        isinstance(model, str) and _OPENROUTER_MODEL.fullmatch(model)
+    )
 MAX_OUTPUT_CHARS = 16_000
 MAX_RESPONSE_BYTES = 1_048_576
 MAX_INPUT_CHARS = 100_000
@@ -62,10 +74,10 @@ def _token_count(value):
 def _reported_usage(data, provider):
     if not isinstance(data, dict):
         return (None, None)
-    usage = data.get("usage" if provider == "groq" else "usageMetadata")
+    usage = data.get("usageMetadata" if provider == "gemini" else "usage")
     if not isinstance(usage, dict):
         return (None, None)
-    fields = ("prompt_tokens", "completion_tokens") if provider == "groq" else (
+    fields = ("prompt_tokens", "completion_tokens") if provider != "gemini" else (
         "promptTokenCount", "candidatesTokenCount"
     )
     return tuple(_token_count(usage.get(field)) for field in fields)
@@ -111,6 +123,9 @@ def clean_text(value):
         for name in (
             "GROQ_API_KEY",
             "GEMINI_API_KEY",
+            "OPENROUTER_API_KEY",
+            "GOOGLE_CLIENT_SECRET",
+            "GITHUB_CLIENT_SECRET",
             "DJANGO_SECRET_KEY",
             "DATABASE_URL",
             "HIVORA_OWNER_PASSWORD",
@@ -196,6 +211,10 @@ def _parse_groq(data):
         raise _ProviderError("invalid response") from None
 
 
+# OpenRouter returns the OpenAI chat-completions shape, same as Groq.
+_parse_openrouter = _parse_groq
+
+
 def _parse_gemini(data):
     try:
         if (data.get("promptFeedback") or {}).get("blockReason"):
@@ -266,6 +285,27 @@ def _gemini(system, user, key, model, *, diagnostic=False):
     return _generation(data, prior, "gemini", _parse_gemini)
 
 
+def _openrouter(system, user, key, model, *, diagnostic=False):
+    data, prior = _request_json(
+        "https://openrouter.ai/api/v1/chat/completions",
+        {
+            "Authorization": f"Bearer {key}",
+            "HTTP-Referer": "https://hivora.onrender.com",
+            "X-Title": "Hivora",
+        },
+        {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+            "max_tokens": 256 if diagnostic else 2048,
+        },
+        provider="openrouter", retries=0 if diagnostic else MAX_RETRIES,
+    )
+    return _generation(data, prior, "openrouter", _parse_openrouter)
+
+
 def _provider_config(name, model_hint=None):
     if name == "groq":
         key_env, model_env, default, allowed, generate = (
@@ -275,17 +315,26 @@ def _provider_config(name, model_hint=None):
         key_env, model_env, default, allowed, generate = (
             "GEMINI_API_KEY", "GEMINI_MODEL", DEFAULT_GEMINI_MODEL, GEMINI_MODELS, _gemini
         )
+    elif name == "openrouter":
+        key_env, model_env, default, allowed, generate = (
+            "OPENROUTER_API_KEY", "OPENROUTER_MODEL",
+            DEFAULT_OPENROUTER_MODEL, OPENROUTER_MODELS, _openrouter,
+        )
     else:
         raise _ProviderError("unknown provider", "invalid_provider")
     key = os.getenv(key_env, "").strip()
-    model = model_hint if isinstance(model_hint, str) and model_hint in allowed else (
-        os.getenv(model_env, "").strip() or default
+    hint_ok = isinstance(model_hint, str) and (
+        model_hint in allowed
+        or (name == "openrouter" and _openrouter_model_allowed(model_hint))
     )
+    model = model_hint if hint_ok else (os.getenv(model_env, "").strip() or default)
     if not key:
         raise _ProviderError("key not configured", "missing_key")
     if any(not 33 <= ord(character) <= 126 for character in key):
         raise _ProviderError("invalid key format", "invalid_key")
-    if model not in allowed:
+    if model not in allowed and not (
+        name == "openrouter" and _openrouter_model_allowed(model)
+    ):
         raise _ProviderError("model not on free allowlist", "invalid_model")
     return key, model, generate
 
@@ -298,11 +347,14 @@ def diagnostic_model(name):
     if name == "gemini":
         model = os.getenv("GEMINI_MODEL", "").strip() or DEFAULT_GEMINI_MODEL
         return model if model in GEMINI_MODELS else None
+    if name == "openrouter":
+        model = os.getenv("OPENROUTER_MODEL", "").strip() or DEFAULT_OPENROUTER_MODEL
+        return model if _openrouter_model_allowed(model) else None
     return None
 
 
 def chat(system: str, user: str, model_hint: str | None = None) -> ChatResult:
-    """Try Groq, then Gemini. Only explicitly allowlisted free model IDs are sent.
+    """Try Groq, then Gemini, then OpenRouter. Only explicitly allowlisted free model IDs are sent.
 
     Legacy provider hints are accepted. An exact allowlisted model hint can select
     that provider's model, while the provider order remains fixed.
@@ -315,7 +367,7 @@ def chat(system: str, user: str, model_hint: str | None = None) -> ChatResult:
     system, user = clean_text(system), clean_text(user)
     failures = []
     usage = ()
-    for name in ("groq", "gemini"):
+    for name in ("groq", "gemini", "openrouter"):
         try:
             key, model, generate = _provider_config(name, model_hint)
             result = generate(system, user, key, model)

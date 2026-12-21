@@ -22,6 +22,19 @@ def record_agent(agent, *, created):
     )
 
 
+def record_automation(automation, *, action, run=None):
+    event = {
+        "created": Event.AUTOMATION_CREATED,
+        "edited": Event.AUTOMATION_EDITED,
+        "deleted": Event.AUTOMATION_DELETED,
+        "run": Event.AUTOMATION_RUN,
+    }[action]
+    details = {"automation_id": automation.pk, "name": automation.name[:120]}
+    if run is not None:
+        details["run_id"] = run.pk
+    AuditEntry.objects.create(event=event, details=details)
+
+
 def record_decision(item):
     AuditEntry.objects.create(
         event=Event.APPROVAL_DECIDED,

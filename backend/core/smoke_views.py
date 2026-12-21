@@ -22,7 +22,7 @@ class ProviderSmokeView(APIView):
             or data["provider"] not in PROVIDERS
         ):
             return Response(
-                {"detail": "Supply provider as auto, groq, or gemini."}, status=400
+                {"detail": "Supply provider as auto, groq, gemini, or openrouter."}, status=400
             )
         if not _smoke_slot.acquire(blocking=False):
             return Response(

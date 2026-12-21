@@ -4,8 +4,8 @@ from django.db import IntegrityError, transaction
 from rest_framework import serializers
 
 from .agents import AGENTS
-from .llm import GEMINI_MODELS, GROQ_MODELS, clean_text
-from .models import USAGE_FIELDS, Agent, ApprovalItem, Run, Task
+from .llm import GEMINI_MODELS, GROQ_MODELS, _openrouter_model_allowed, clean_text
+from .models import USAGE_FIELDS, Agent, ApprovalItem, Automation, Run, Task
 
 
 class AgentSerializer(serializers.ModelSerializer):
@@ -31,7 +31,7 @@ _CREDENTIAL = re.compile(
     r"\b(?:gsk_|AIza|sk-|gh[pousr]_|github_pat_)[A-Za-z0-9_-]{12,}"
     r"|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----"
     r"|\b(?:https?|postgres(?:ql)?)://[^\s/:]+:[^\s/@]+@"
-    r"|\b(?:api[_ -]?key|groq_api_key|gemini_api_key|password|secret[_ -]?key)\s*[:=]\s*\S+"
+    r"|\b(?:api[_ -]?key|groq_api_key|gemini_api_key|openrouter_api_key|password|secret[_ -]?key)\s*[:=]\s*\S+"
     r"|\bbearer\s+[A-Za-z0-9._-]{16,}",
     re.IGNORECASE,
 )
@@ -84,7 +84,7 @@ class ManagedAgentSerializer(AgentSerializer):
         return value
 
     def validate_model(self, value):
-        if value not in {"groq", "gemini"} | GROQ_MODELS | GEMINI_MODELS:
+        if value not in {"groq", "gemini", "openrouter"} | GROQ_MODELS | GEMINI_MODELS and not _openrouter_model_allowed(value):
             raise serializers.ValidationError(
                 "Choose an allowed free model or provider."
             )
@@ -175,3 +175,52 @@ class RunDetailSerializer(RunSummarySerializer):
             "tasks",
             "approvals",
         )
+
+
+class AutomationSerializer(serializers.ModelSerializer):
+    steps = serializers.ListField(
+        child=serializers.CharField(max_length=50), max_length=7, required=False
+    )
+
+    class Meta:
+        model = Automation
+        fields = (
+            "id", "name", "goal", "steps", "model", "trigger", "enabled",
+            "next_run_at", "last_run_at", "created_at", "updated_at",
+        )
+        read_only_fields = ("id", "next_run_at", "last_run_at", "created_at", "updated_at")
+
+    def to_internal_value(self, data):
+        if not isinstance(data, dict) or not data:
+            raise serializers.ValidationError({"detail": "Send a nonempty JSON object."})
+        if set(data) - {"name", "goal", "steps", "model", "trigger", "enabled"}:
+            raise serializers.ValidationError({"detail": "Unexpected automation field."})
+        return super().to_internal_value(data)
+
+    def validate_name(self, value):
+        value = value.strip()
+        if not value or value != clean_text(value) or _CREDENTIAL.search(value):
+            raise serializers.ValidationError("Enter a clean automation name.")
+        return value
+
+    def validate_goal(self, value):
+        if not value.strip() or value != clean_text(value) or _CREDENTIAL.search(value):
+            raise serializers.ValidationError("Remove credentials or invalid characters from the goal.")
+        return value
+
+    def validate_steps(self, value):
+        slugs = [slug.strip() for slug in value]
+        if any(not slug for slug in slugs) or len(slugs) != len(set(slugs)):
+            raise serializers.ValidationError("Use each agent at most once.")
+        if "orchestrator" in slugs:
+            raise serializers.ValidationError("The Orchestrator always runs first; do not list it as a step.")
+        known = set(Agent.objects.values_list("slug", flat=True))
+        if unknown := [slug for slug in slugs if slug not in known]:
+            raise serializers.ValidationError("Unknown agents: " + ", ".join(unknown))
+        return slugs
+
+    def validate_model(self, value):
+        value = value.strip()
+        if value and value not in {"groq", "gemini", "openrouter"} | GROQ_MODELS | GEMINI_MODELS and not _openrouter_model_allowed(value):
+            raise serializers.ValidationError("Choose an allowed free model or provider.")
+        return value

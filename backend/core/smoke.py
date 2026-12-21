@@ -5,7 +5,7 @@ import time
 
 from . import llm
 
-PROVIDERS = ("auto", "groq", "gemini")
+PROVIDERS = ("auto", "groq", "gemini", "openrouter")
 SYSTEM = "You are a connectivity check. Reply with OK only."
 USER = "Reply OK."
 
@@ -14,12 +14,19 @@ def smoke_provider(provider):
     """Return a safe JSON-ready diagnostic. No retry, fallback, or user prompt."""
     started = time.monotonic()
     if provider not in PROVIDERS:
-        raise ValueError("Provider must be auto, groq, or gemini.")
+        raise ValueError("Provider must be auto, groq, gemini, or openrouter.")
     if provider == "auto":
-        provider = (
-            "groq"
-            if os.getenv("GROQ_API_KEY", "").strip()
-            else ("gemini" if os.getenv("GEMINI_API_KEY", "").strip() else "groq")
+        provider = next(
+            (
+                name
+                for name, env in (
+                    ("groq", "GROQ_API_KEY"),
+                    ("gemini", "GEMINI_API_KEY"),
+                    ("openrouter", "OPENROUTER_API_KEY"),
+                )
+                if os.getenv(env, "").strip()
+            ),
+            "groq",
         )
     model = llm.diagnostic_model(provider)
     prompt = completion = None
