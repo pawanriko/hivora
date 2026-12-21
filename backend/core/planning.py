@@ -151,7 +151,9 @@ code-reviewer alone in the last wave, after all specialists. Never authorize ext
 """
 
 
-def plan(goal: str, agents: Iterable[Agent] | Mapping[str, Agent]) -> list[PlanTask]:
+def plan(
+    goal: str, agents: Iterable[Agent] | Mapping[str, Agent], *, on_call=None
+) -> list[PlanTask]:
     roster = agents.values() if isinstance(agents, Mapping) else agents
     enabled = {a.slug: a for a in roster if a.enabled}
     boss = enabled.get(ORCHESTRATOR)
@@ -174,10 +176,16 @@ def plan(goal: str, agents: Iterable[Agent] | Mapping[str, Agent]) -> list[PlanT
     for _ in range(2):
         try:
             reply = llm.chat(system, json.dumps(payload), model_hint=boss.model)
-            return _check(_decode(reply.text), enabled, required)
-        except llm.LLMError:
+        except llm.LLMError as error:
+            if on_call:
+                on_call(error)
             logger.warning("Planner provider unavailable. Using deterministic routing.")
             break
+        # Count the first response even if decoding fails and a repair follows.
+        if on_call:
+            on_call(reply)
+        try:
+            return _check(_decode(reply.text), enabled, required)
         except _InvalidPlan as error:
             payload["repair"] = str(error)
             payload["previous_response"] = reply.text[:8000]

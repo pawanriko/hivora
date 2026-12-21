@@ -24,15 +24,63 @@ class ChatResult:
     text: str
     provider: str
     latency_ms: int
+    model: str | None = None
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    usage: tuple[tuple[int | None, int | None], ...] = ()
 
 
 class LLMError(Exception):
     """Safe, user-facing provider failure. Never contains provider response bodies."""
 
+    def __init__(self, message, *, usage=()):
+        super().__init__(message)
+        self.usage = tuple(usage)
+
 
 class _ProviderError(Exception):
     """Internal error with a non-sensitive description."""
 
+    def __init__(self, message, code="invalid_response", http_status=None, usage=()):
+        super().__init__(message)
+        self.code = code
+        self.http_status = http_status
+        self.usage = tuple(usage)
+
+
+@dataclass(frozen=True)
+class _Generation:
+    text: str
+    usage: tuple[tuple[int | None, int | None], ...]
+
+
+def _token_count(value):
+    # bool is an int subclass, but is not a reported token count.
+    return value if type(value) is int and 0 <= value <= 2**31 - 1 else None
+
+
+def _reported_usage(data, provider):
+    if not isinstance(data, dict):
+        return (None, None)
+    usage = data.get("usage" if provider == "groq" else "usageMetadata")
+    if not isinstance(usage, dict):
+        return (None, None)
+    fields = ("prompt_tokens", "completion_tokens") if provider == "groq" else (
+        "promptTokenCount", "candidatesTokenCount"
+    )
+    return tuple(_token_count(usage.get(field)) for field in fields)
+
+
+def _http_classification(status):
+    if status in (401, 403):
+        return "authentication"
+    if status == 429:
+        return "rate_limited"
+    if status == 404:
+        return "model_unavailable"
+    if 500 <= status <= 599:
+        return "provider_unavailable"
+    return "http_error"
 
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -73,85 +121,93 @@ def clean_text(value):
     return value
 
 
-def _request_json(url, headers, payload):
+def _error_usage(error, provider):
+    # Error bodies may contain credentials or prompts. Extract bounded numeric
+    # counters only and discard the body without exposing any upstream text.
+    try:
+        body = error.read(65_537)
+        if len(body) <= 65_536:
+            return _reported_usage(json.loads(body), provider)
+    except (ValueError, UnicodeDecodeError, RecursionError, OSError, HTTPException, AttributeError):
+        pass
+    return (None, None)
+
+
+def _request_json(url, headers, payload, *, provider, retries=MAX_RETRIES):
     request = Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
         headers={"Content-Type": "application/json", **headers},
         method="POST",
     )
-    for attempt in range(MAX_RETRIES + 1):
+    prior_usage = ()
+    for attempt in range(retries + 1):
+        attempt_usage = (None, None)
         try:
             with _open(request, timeout=TIMEOUT_SECONDS) as response:
                 data = response.read(MAX_RESPONSE_BYTES + 1)
             if len(data) > MAX_RESPONSE_BYTES:
-                raise _ProviderError("response too large")
+                raise _ProviderError(
+                    "response too large", "response_too_large", usage=prior_usage + ((None, None),)
+                )
             try:
-                return json.loads(data)
+                return json.loads(data), prior_usage
             except (ValueError, UnicodeDecodeError, RecursionError):
-                raise _ProviderError("invalid response") from None
+                raise _ProviderError(
+                    "invalid response", usage=prior_usage + ((None, None),)
+                ) from None
         except HTTPError as error:
+            attempt_usage = _error_usage(error, provider)
             retryable = error.code in (408, 429, 500, 502, 503, 504)
-            if not retryable or attempt == MAX_RETRIES:
+            if not retryable or attempt == retries:
                 status = error.code
                 error.close()
-                raise _ProviderError(f"HTTP {status}") from None
+                raise _ProviderError(
+                    f"HTTP {status}", _http_classification(status), status,
+                    prior_usage + (attempt_usage,),
+                ) from None
             delay = _retry_delay(error, attempt)
             error.close()
         except (URLError, TimeoutError, OSError, HTTPException) as error:
-            if attempt == MAX_RETRIES:
-                raise _ProviderError("network or timeout error") from None
+            if attempt == retries:
+                timed_out = isinstance(error, TimeoutError) or isinstance(
+                    getattr(error, "reason", None), TimeoutError
+                )
+                raise _ProviderError(
+                    "network or timeout error", "timeout" if timed_out else "network_error",
+                    usage=prior_usage + ((None, None),),
+                ) from None
             delay = _retry_delay(error, attempt)
+        prior_usage += (attempt_usage,)
         time.sleep(delay)
     raise _ProviderError("request failed")
 
 
-def _groq(system, user, key, model):
-    data = _request_json(
-        "https://api.groq.com/openai/v1/chat/completions",
-        {"Authorization": f"Bearer {key}"},
-        {
-            "model": model,
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ],
-            "max_completion_tokens": 2048,
-        },
-    )
+def _parse_groq(data):
     try:
         choice = data["choices"][0]
         if choice.get("finish_reason") != "stop":
-            raise _ProviderError("incomplete or blocked response")
+            raise _ProviderError("incomplete or blocked response", "blocked_response")
         message = choice["message"]
         if message.get("refusal"):
-            raise _ProviderError("incomplete or blocked response")
+            raise _ProviderError("incomplete or blocked response", "blocked_response")
         return message["content"]
     except (KeyError, IndexError, TypeError, AttributeError):
         raise _ProviderError("invalid response") from None
 
 
-def _gemini(system, user, key, model):
-    data = _request_json(
-        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-        {"x-goog-api-key": key},
-        {
-            "systemInstruction": {"parts": [{"text": system}]},
-            "contents": [{"role": "user", "parts": [{"text": user}]}],
-            "generationConfig": {"maxOutputTokens": 2048},
-        },
-    )
+def _parse_gemini(data):
     try:
         if (data.get("promptFeedback") or {}).get("blockReason"):
-            raise _ProviderError("incomplete or blocked response")
+            raise _ProviderError("incomplete or blocked response", "blocked_response")
         candidate = data["candidates"][0]
         if candidate.get("finishReason") != "STOP":
-            raise _ProviderError("incomplete or blocked response")
+            raise _ProviderError("incomplete or blocked response", "blocked_response")
         if any(
             isinstance(rating, dict) and rating.get("blocked")
             for rating in (candidate.get("safetyRatings") or [])
         ):
-            raise _ProviderError("incomplete or blocked response")
+            raise _ProviderError("incomplete or blocked response", "blocked_response")
         parts = candidate["content"]["parts"]
         return "\n".join(
             part["text"]
@@ -162,6 +218,87 @@ def _gemini(system, user, key, model):
         )
     except (KeyError, IndexError, TypeError, AttributeError):
         raise _ProviderError("invalid response") from None
+
+
+def _generation(data, prior_usage, provider, parse):
+    usage = prior_usage + (_reported_usage(data, provider),)
+    try:
+        output = parse(data)
+        if not isinstance(output, str) or not output.strip():
+            raise _ProviderError("empty response")
+        output = clean_text(output).strip()
+        if len(output) > MAX_OUTPUT_CHARS:
+            raise _ProviderError("response exceeds output limit", "response_too_large")
+        return _Generation(output, usage)
+    except _ProviderError as error:
+        error.usage = usage
+        raise
+
+
+def _groq(system, user, key, model, *, diagnostic=False):
+    data, prior = _request_json(
+        "https://api.groq.com/openai/v1/chat/completions",
+        {"Authorization": f"Bearer {key}"},
+        {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+            "max_completion_tokens": 256 if diagnostic else 2048,
+        },
+        provider="groq", retries=0 if diagnostic else MAX_RETRIES,
+    )
+    return _generation(data, prior, "groq", _parse_groq)
+
+
+def _gemini(system, user, key, model, *, diagnostic=False):
+    data, prior = _request_json(
+        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+        {"x-goog-api-key": key},
+        {
+            "systemInstruction": {"parts": [{"text": system}]},
+            "contents": [{"role": "user", "parts": [{"text": user}]}],
+            "generationConfig": {"maxOutputTokens": 256 if diagnostic else 2048},
+        },
+        provider="gemini", retries=0 if diagnostic else MAX_RETRIES,
+    )
+    return _generation(data, prior, "gemini", _parse_gemini)
+
+
+def _provider_config(name, model_hint=None):
+    if name == "groq":
+        key_env, model_env, default, allowed, generate = (
+            "GROQ_API_KEY", "GROQ_MODEL", DEFAULT_GROQ_MODEL, GROQ_MODELS, _groq
+        )
+    elif name == "gemini":
+        key_env, model_env, default, allowed, generate = (
+            "GEMINI_API_KEY", "GEMINI_MODEL", DEFAULT_GEMINI_MODEL, GEMINI_MODELS, _gemini
+        )
+    else:
+        raise _ProviderError("unknown provider", "invalid_provider")
+    key = os.getenv(key_env, "").strip()
+    model = model_hint if isinstance(model_hint, str) and model_hint in allowed else (
+        os.getenv(model_env, "").strip() or default
+    )
+    if not key:
+        raise _ProviderError("key not configured", "missing_key")
+    if any(not 33 <= ord(character) <= 126 for character in key):
+        raise _ProviderError("invalid key format", "invalid_key")
+    if model not in allowed:
+        raise _ProviderError("model not on free allowlist", "invalid_model")
+    return key, model, generate
+
+
+def diagnostic_model(name):
+    """Report an allowlisted configured model even when the key is missing."""
+    if name == "groq":
+        model = os.getenv("GROQ_MODEL", "").strip() or DEFAULT_GROQ_MODEL
+        return model if model in GROQ_MODELS else None
+    if name == "gemini":
+        model = os.getenv("GEMINI_MODEL", "").strip() or DEFAULT_GEMINI_MODEL
+        return model if model in GEMINI_MODELS else None
+    return None
 
 
 def chat(system: str, user: str, model_hint: str | None = None) -> ChatResult:
@@ -176,46 +313,22 @@ def chat(system: str, user: str, model_hint: str | None = None) -> ChatResult:
     if len(system) > MAX_INPUT_CHARS or len(user) > MAX_INPUT_CHARS:
         raise LLMError("Prompt exceeds the configured size limit.")
     system, user = clean_text(system), clean_text(user)
-    providers = (
-        ("groq", "GROQ_API_KEY", "GROQ_MODEL", DEFAULT_GROQ_MODEL, GROQ_MODELS, _groq),
-        (
-            "gemini",
-            "GEMINI_API_KEY",
-            "GEMINI_MODEL",
-            DEFAULT_GEMINI_MODEL,
-            GEMINI_MODELS,
-            _gemini,
-        ),
-    )
     failures = []
-    for name, key_env, model_env, default, allowed, generate in providers:
-        key = os.getenv(key_env, "").strip()
-        model = (
-            model_hint
-            if isinstance(model_hint, str) and model_hint in allowed
-            else (os.getenv(model_env, "").strip() or default)
-        )
-        if not key:
-            failures.append(f"{name}: key not configured")
-            continue
-        if any(not 33 <= ord(character) <= 126 for character in key):
-            failures.append(f"{name}: invalid key format")
-            continue
-        if model not in allowed:
-            failures.append(f"{name}: model not on free allowlist")
-            continue
+    usage = ()
+    for name in ("groq", "gemini"):
         try:
-            output = generate(system, user, key, model)
-            if not isinstance(output, str) or not output.strip():
-                raise _ProviderError("empty response")
-            output = clean_text(output).strip()
-            if len(output) > MAX_OUTPUT_CHARS:
-                raise _ProviderError("response exceeds output limit")
+            key, model, generate = _provider_config(name, model_hint)
+            result = generate(system, user, key, model)
+            usage += result.usage
+            prompt, completion = result.usage[-1]
             return ChatResult(
-                text=output,
+                text=result.text,
                 provider=name,
                 latency_ms=round((time.monotonic() - started) * 1000),
+                model=model, prompt_tokens=prompt, completion_tokens=completion,
+                usage=usage,
             )
         except _ProviderError as error:
             failures.append(f"{name}: {error}")
-    raise LLMError("All providers unavailable (" + "; ".join(failures) + ").")
+            usage += error.usage
+    raise LLMError("All providers unavailable (" + "; ".join(failures) + ").", usage=usage)

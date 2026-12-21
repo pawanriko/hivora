@@ -15,6 +15,7 @@ from django.db import (
 )
 from django.utils import timezone
 
+from .audit import record_run_created, record_run_finished
 from .llm import clean_text
 from .models import Agent, ApprovalItem, Run, Task
 from .routing import approval_actions, route
@@ -57,6 +58,7 @@ def enqueue_run(goal):
         raise AgentsUnavailable("Unavailable agents: " + ", ".join(sorted(missing)))
     with transaction.atomic():
         run = Run.objects.create(goal=goal, status=Run.Status.QUEUED)
+        record_run_created(run)
         transaction.on_commit(kick_worker)
     return run
 
@@ -78,9 +80,10 @@ def reap_expired():
         abandoned = list(
             Run.objects.select_for_update()
             .filter(active_key=ACTIVE, lease_expires_at__lte=now)
-            .values_list("pk", "goal")
+            .only("pk", "goal")
         )
-        for pk, goal in abandoned:
+        for run in abandoned:
+            pk = run.pk
             changed = Run.objects.filter(
                 pk=pk, active_key=ACTIVE, lease_expires_at__lte=now
             ).update(
@@ -89,13 +92,21 @@ def reap_expired():
                 worker_token=None,
                 lease_expires_at=None,
                 finished_at=now,
+                # A crashed worker may have lost unreported provider usage.
+                # Preserve the known subtotals but mark the full totals unknown.
+                prompt_tokens=None,
+                completion_tokens=None,
                 final_result="Run stopped after its worker lease expired. Start a new run to retry.",
             )
             if changed:
-                _record_requested_actions(pk, goal)
+                run.status = Run.Status.FAILED
+                record_run_finished(run)
+                _record_requested_actions(pk, run.goal)
                 Task.objects.filter(run_id=pk, status=Task.Status.WORKING).update(
                     status=Task.Status.FAILED,
                     finished_at=now,
+                    prompt_tokens=None,
+                    completion_tokens=None,
                     output="Worker lease expired before this task completed.",
                 )
                 Task.objects.filter(run_id=pk, status=Task.Status.PENDING).update(
@@ -191,6 +202,7 @@ def _fail_run(run_id, token, message):
                     "lease_expires_at",
                 ]
             )
+            record_run_finished(run)
             _record_requested_actions(run.pk, run.goal)
             run.tasks.filter(status=Task.Status.WORKING).update(
                 status=Task.Status.FAILED,

@@ -9,7 +9,7 @@ from itertools import groupby
 from django.utils import timezone
 
 from . import llm, planning, routing
-from .models import Agent, ApprovalItem, Run, Task
+from .models import USAGE_FIELDS, Agent, ApprovalItem, Run, Task
 from .queue import owned_run
 
 _RULES = """
@@ -63,12 +63,30 @@ def _context(tasks):
     ]
 
 
+def _account(run_id, token, task, response):
+    """Commit receipts before output validation, never from a pool thread."""
+    # Older adapters supplied fields directly. Never count both representations.
+    receipts = getattr(response, "usage", ()) or (
+        (
+            getattr(response, "prompt_tokens", None),
+            getattr(response, "completion_tokens", None),
+        ),
+    )
+    with owned_run(run_id, token) as run:
+        for row in (task, run):
+            row.add_usage(receipts)
+            row.save(update_fields=USAGE_FIELDS)
+
+
 def _ask(agent, rules, data):
-    result = llm.chat(
+    return llm.chat(
         agent.system_prompt + _RULES + rules,
         json.dumps(data, ensure_ascii=False),
         model_hint=agent.model,
     )
+
+
+def _answer(result):
     return llm.clean_text(result.text)[: llm.MAX_OUTPUT_CHARS]
 
 
@@ -130,12 +148,15 @@ def _wave(run_id, token, tasks, batch, feedback=None):
         for future in as_completed(futures):
             task = futures[future]
             try:
-                answer = future.result()
-            except llm.LLMError as exc:
+                response = future.result()
+            except Exception as exc:
+                _account(run_id, token, task, exc)
                 # Finish recording independent siblings. The queue will fail
                 # the unfinished tasks and skip remaining waves.
                 failure = exc
                 continue
+            _account(run_id, token, task, response)
+            answer = _answer(response)
             rejected = task.agent.slug == planning.REVIEWER and not review_passed(
                 answer
             )
@@ -195,7 +216,10 @@ def execute_run(run_id, token):
             started_at=timezone.now(),
         )
 
-    plan = planning.plan(goal, agents)
+    def account_lead(response):
+        _account(run_id, token, lead, response)
+
+    plan = planning.plan(goal, agents, on_call=account_lead)
     with owned_run(run_id, token) as run:
         lead.title = llm.clean_text(plan[0].title)[:200]
         lead.instruction = llm.clean_text(plan[0].instruction)[:2000]
@@ -241,8 +265,21 @@ def execute_run(run_id, token):
         )
         suggestions = []
     else:
-        answer = _ask(boss, _SYNTHESIS, {"goal": goal, "context": _context(tasks)})
-        result, suggestions = _synthesis(answer, tasks)
+        # Synthesis belongs to the orchestrator. Keep it live so lease
+        # recovery can mark any unrecorded synthesis usage as unknown.
+        with owned_run(run_id, token) as run:
+            Task.objects.filter(pk=lead.pk, run=run).update(
+                status=Task.Status.WORKING, finished_at=None
+            )
+        try:
+            response = _ask(
+                boss, _SYNTHESIS, {"goal": goal, "context": _context(tasks)}
+            )
+        except Exception as exc:
+            account_lead(exc)
+            raise
+        account_lead(response)
+        result, suggestions = _synthesis(_answer(response), tasks)
     actions = routing.approval_actions(goal, suggestions=suggestions)
     if actions:
         approvals = "\n\nActions requiring approval\n" + "\n".join(
@@ -251,6 +288,10 @@ def execute_run(run_id, token):
         result = result[: llm.MAX_OUTPUT_CHARS - len(approvals)] + approvals
 
     with owned_run(run_id, token) as run:
+        if not failed:
+            Task.objects.filter(pk=lead.pk, run=run).update(
+                status=Task.Status.DONE, finished_at=timezone.now()
+            )
         ApprovalItem.objects.bulk_create(
             [ApprovalItem(run=run, action=a) for a in actions]
         )
@@ -268,3 +309,7 @@ def execute_run(run_id, token):
                 "lease_expires_at",
             ]
         )
+
+        from .audit import record_run_finished
+
+        record_run_finished(run)
