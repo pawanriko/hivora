@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { api, ApiError, sessionExpired } from './api'
 import { BrandMark } from './Icon'
+import { Splash } from './Setup'
 import './Auth.css'
 
 interface Account {
@@ -58,6 +59,12 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const [pending, setPending] = useState(false)
   const [logoutError, setLogoutError] = useState('')
   const [check, setCheck] = useState<{ reason: CheckReason }>({ reason: 'initial' })
+  const [splash, setSplash] = useState(true)
+  useEffect(() => {
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const timer = setTimeout(() => setSplash(false), reduced ? 500 : 1900)
+    return () => clearTimeout(timer)
+  }, [])
 
   function recheck(reason: CheckReason) {
     setGate({ state: 'checking' })
@@ -127,6 +134,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     }
   }
 
+  if (splash) return <Splash />
   if (gate.state === 'signed-in') {
     return <AuthContext.Provider value={{ username: gate.username, loggingOut: pending, logout }}>
       {logoutError && <div className="auth-warning" role="alert">

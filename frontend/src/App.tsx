@@ -9,9 +9,10 @@ import { useWorkflow } from './useWorkflow'
 import { api, ApiError } from './api'
 import { Providers, Audit } from './Operations'
 import { Automations } from './Automations'
+import { ConnectPanel, ConnectorsPanel, OnboardingWizard, Tour } from './Setup'
 import { AutomationChat } from './AutomationChat'
 import { totalTokens, tokenBreakdown } from './usage'
-import type { RunDetail, Usage, WorkspaceView } from './types'
+import type { RunDetail, Usage, UserProfile, WorkspaceView } from './types'
 import './app.css'
 
 const themes = [
@@ -70,8 +71,9 @@ function ThemePicker({ theme, setTheme }: { theme: Theme; setTheme: (theme: Them
   </div>
 }
 
-function ProfileMenu({ username, loggingOut, disabled, onLogout }: {
+function ProfileMenu({ username, loggingOut, disabled, onLogout, onReplayTour, onOpenSetup }: {
   username: string; loggingOut: boolean; disabled: boolean; onLogout: () => void
+  onReplayTour: () => void; onOpenSetup: () => void
 }) {
   const [open, setOpen] = useState(false)
   const wrapper = useRef<HTMLDivElement>(null)
@@ -105,6 +107,12 @@ function ProfileMenu({ username, loggingOut, disabled, onLogout }: {
         <span className="profile-avatar profile-avatar-large" aria-hidden="true">{initial}</span>
         <span className="profile-menu-user"><strong>{username}</strong><small>Owner</small></span>
       </div>
+      <button type="button" className="profile-logout" onClick={() => { setOpen(false); onOpenSetup() }}>
+        Setup &amp; connectors
+      </button>
+      <button type="button" className="profile-logout" onClick={() => { setOpen(false); onReplayTour() }}>
+        Replay tour
+      </button>
       <button type="button" className="profile-logout" disabled={disabled || loggingOut}
         onClick={() => { setOpen(false); onLogout() }}>
         {loggingOut ? 'Signing out…' : 'Sign out'}
@@ -256,6 +264,7 @@ const views = {
   automations: { title: 'Automations', icon: 'zap', description: 'Saved workflows you can run or schedule' },
   executions: { title: 'Execution history', icon: 'history', description: 'Previous workflow runs' },
   providers: { title: 'Providers', icon: 'activity', description: 'Check model access and usage' },
+  connectors: { title: 'Connectors', icon: 'network', description: 'Providers, coding tools, plugins and MCP servers' },
   audit: { title: 'Audit log', icon: 'list-checks', description: 'Owner activity, newest first' },
 }
 
@@ -269,6 +278,28 @@ export default function App() {
   const [toast, setToast] = useState('')
   const [selected, setSelected] = useState('orchestrator')
   const [step, setStep] = useState<number | null>(null)
+  const [profile, setProfile] = useState<UserProfile | null>(null)
+  const [showWizard, setShowWizard] = useState(false)
+  const [showTour, setShowTour] = useState(false)
+  useEffect(() => {
+    let live = true
+    api.profile().then(p => {
+      if (!live) return
+      setProfile(p)
+      if (!p.onboarding_completed) setShowWizard(true)
+      else if (!p.tour_completed) setShowTour(true)
+    }).catch(() => { /* Profile is optional; never lock the owner out. */ })
+    return () => { live = false }
+  }, [])
+  function finishWizard(p: UserProfile) {
+    setProfile(p); setShowWizard(false)
+    if (!p.tour_completed) setShowTour(true)
+  }
+  function finishTour() {
+    setShowTour(false)
+    void api.updateProfile({ tour_completed: true })
+      .then(setProfile).catch(() => {})
+  }
   const canvasHeader = useRef<HTMLDivElement>(null)
   const { run } = workflow
   const catalogueAgents = workflow.catalogue === 'ready' ? workflow.agents : DEFAULT_AGENTS
@@ -390,7 +421,10 @@ export default function App() {
       <div className="breadcrumbs" aria-label="Breadcrumb"><span>Workflows</span><Icon name="chevron-right" size={15} /><strong>AI Agent Swarm</strong></div>
       <div className="top-actions">
         <ThemePicker theme={theme} setTheme={setTheme} />
-        <ProfileMenu username={username} loggingOut={loggingOut} disabled={workflow.busy} onLogout={() => {
+        <ProfileMenu username={profile?.display_name || username} loggingOut={loggingOut} disabled={workflow.busy}
+          onReplayTour={() => setShowTour(true)}
+          onOpenSetup={() => changeView('connectors')}
+          onLogout={() => {
           if (view !== 'agents' || !document.querySelector('.agent-form[data-dirty="true"]') ||
             window.confirm('Discard unsaved agent changes and sign out?')) void logout()
         }} />
@@ -442,6 +476,9 @@ export default function App() {
           : view === 'automations' ? <Automations agents={catalogueAgents} onRun={id => void openRun(id)} />
           : view === 'agents' ? <AgentManager agents={workflow.managedAgents} loading={workflow.agentsLoading}
           error={workflow.agentError} busy={workflow.busy} onRefresh={() => void workflow.reloadManagedAgents()} onSave={saveAgent} />
+          : view === 'connectors' ? <section className="connectors-view" aria-label="Connectors">
+              <ConnectPanel /><ConnectorsPanel />
+            </section>
           : view === 'providers' ? <Providers />
           : view === 'audit' ? <Audit />
           : <History runs={workflow.runs} loading={workflow.historyLoading} onOpen={id => void openRun(id)}
@@ -451,6 +488,10 @@ export default function App() {
           busy={workflow.busy} onRerun={id => void rerun(id)} onDelete={deleteRun} />}
       </main>
     </div>
+    {showWizard && profile && <div className="setup-overlay">
+      <OnboardingWizard profile={profile} onDone={finishWizard} />
+    </div>}
+    {showTour && !showWizard && <Tour onView={changeView} onDone={finishTour} />}
     {toast && <div className="app-toast" role="status"><span>{toast}</span>
       <button type="button" aria-label="Dismiss notification" onClick={() => setToast('')}><Icon name="x" size={15} /></button>
     </div>}

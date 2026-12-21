@@ -1,0 +1,117 @@
+/* Phase 7: splash, onboarding, connectors, tour. Theme tokens only. */
+
+.splash {
+  display: grid; place-content: center; justify-items: center; gap: 10px;
+  min-height: 100dvh; padding: 24px; text-align: center;
+  background: var(--bg); color: var(--text);
+}
+.splash-logo { animation: splash-pop .7s cubic-bezier(.2, 1.4, .4, 1) both; }
+.splash-logo .brand-mark { width: 84px; height: 84px; }
+.splash-name {
+  margin: 6px 0 0; font-size: clamp(40px, 9vw, 64px); font-weight: 760;
+  letter-spacing: -.05em; animation: splash-rise .6s .35s ease both;
+}
+.splash-msg { margin: 0; color: var(--muted); font-size: 15px; animation: splash-rise .6s .6s ease both; }
+@keyframes splash-pop {
+  from { opacity: 0; transform: scale(.6) translateY(14px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+@keyframes splash-rise {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .splash-logo, .splash-name, .splash-msg { animation: none; }
+}
+
+.setup-page {
+  display: grid; place-items: center; min-height: 100dvh; padding: 20px 14px;
+  background: var(--bg); color: var(--text);
+}
+.setup-card {
+  width: min(100%, 640px); padding: clamp(20px, 4vw, 34px);
+  border: 1px solid var(--border); border-radius: 18px;
+  background: var(--surface); box-shadow: var(--shadow);
+}
+.setup-brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 17px; }
+.setup-steps { margin-left: auto; color: var(--muted); font-size: 12px; font-weight: 500; }
+.setup-card h1 { font-size: 24px; letter-spacing: -.03em; margin: 22px 0 6px; }
+.setup-sub { color: var(--muted); font-size: 13px; margin: 0 0 16px; }
+.setup-label { font-weight: 600; font-size: 13px; margin: 18px 0 8px; }
+.setup-input {
+  width: 100%; box-sizing: border-box; padding: 12px; font: inherit; font-size: 16px;
+  color: var(--text); background: var(--bg);
+  border: 1px solid var(--border); border-radius: 10px;
+}
+.setup-input:focus { outline: 2px solid var(--accent); border-color: var(--accent); }
+.setup-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.setup-chips button {
+  padding: 8px 14px; border-radius: 999px; font: inherit; cursor: pointer;
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+}
+.setup-chips button[data-active="true"] {
+  background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 650;
+}
+.setup-actions { display: flex; justify-content: space-between; gap: 10px; margin-top: 24px; }
+.setup-primary {
+  padding: 11px 20px; border: 0; border-radius: 10px; font: inherit; font-weight: 650;
+  background: var(--accent); color: var(--accent-ink); cursor: pointer;
+}
+.setup-primary:disabled { opacity: .55; cursor: not-allowed; }
+.setup-ghost {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 10px 14px; border-radius: 10px; font: inherit; cursor: pointer;
+  border: 1px solid var(--border); background: transparent; color: var(--text);
+}
+.setup-skip {
+  display: block; margin: 18px auto 0; border: 0; background: transparent;
+  color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; text-decoration: underline;
+}
+.setup-scroll { max-height: 52dvh; overflow-y: auto; padding-right: 4px; }
+.setup-error { color: var(--danger); font-size: 13px; margin: 8px 0 0; }
+.setup-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 12px 0; }
+.setup-grid label { display: grid; gap: 6px; font-size: 13px; font-weight: 550; }
+.setup-grid input, .setup-grid select {
+  padding: 9px 11px; font: inherit; color: var(--text); background: var(--bg);
+  border: 1px solid var(--border); border-radius: 8px; min-width: 0;
+}
+@media (max-width: 560px) { .setup-grid { grid-template-columns: 1fr; } }
+
+.connect-panel h3 { margin: 22px 0 4px; font-size: 16px; }
+.connect-panel > h3:first-child { margin-top: 0; }
+.connect-card {
+  border: 1px solid var(--border); border-radius: 12px;
+  background: var(--surface-2); padding: 14px; margin: 10px 0;
+}
+.connect-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.connect-badge {
+  font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px;
+  background: var(--accent-soft); color: var(--accent);
+}
+.connect-badge[data-status="error"] { color: var(--danger); }
+.connect-hint { color: var(--muted); font-size: 12px; margin: 4px 0 0; overflow-wrap: anywhere; }
+.connect-row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.connect-row input {
+  flex: 1; min-width: 160px; padding: 9px 11px; font: inherit; color: var(--text);
+  background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+}
+.connect-row button {
+  padding: 9px 16px; border-radius: 8px; font: inherit; font-weight: 600; cursor: pointer;
+  border: 1px solid var(--border); background: var(--surface-3); color: var(--text);
+}
+.connect-row button:disabled { opacity: .55; cursor: not-allowed; }
+.connect-remove { color: var(--danger) !important; }
+
+.connectors-view { padding: 4px 2px 28px; max-width: 820px; }
+
+.tour-card {
+  position: fixed; z-index: 90; left: 50%; bottom: 22px; transform: translateX(-50%);
+  width: min(calc(100vw - 28px), 420px); padding: 18px;
+  border: 1px solid var(--accent); border-radius: 16px;
+  background: var(--surface); color: var(--text); box-shadow: var(--shadow);
+}
+.tour-count { margin: 0; color: var(--accent); font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.tour-card h2 { margin: 6px 0 4px; font-size: 19px; }
+.tour-card p { margin: 0 0 6px; color: var(--muted); font-size: 14px; }
+.tour-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; flex-wrap: wrap; }
+.setup-overlay { position: fixed; inset: 0; z-index: 95; overflow-y: auto; background: var(--bg); }

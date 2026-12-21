@@ -1,4 +1,4 @@
-import type { AuditEntry, Automation, AutomationChatReply, AutomationInput, ProviderChoice, ProviderResult, Agent, ApprovalItem, ManagedAgent, RunDetail, RunSummary, Session, Task } from './types'
+import type { AuditEntry, Connector, ConnectorInput, ProviderConnection, ProviderConnectionInput, UserProfile, Automation, AutomationChatReply, AutomationInput, ProviderChoice, ProviderResult, Agent, ApprovalItem, ManagedAgent, RunDetail, RunSummary, Session, Task } from './types'
 
 export type Decision = 'approve' | 'reject'
 
@@ -340,5 +340,62 @@ export const api = {
       throw new ApiError(200, invalidData)
     }
     return data
+  },
+
+  async profile(signal?: AbortSignal): Promise<UserProfile> {
+    const data = await request('/profile/', signal)
+    if (!data || typeof data !== 'object') throw new ApiError(200, invalidData)
+    const row = data as Record<string, unknown>
+    if (typeof row.display_name !== 'string' || typeof row.onboarding_completed !== 'boolean' ||
+      typeof row.tour_completed !== 'boolean' || !row.answers || typeof row.answers !== 'object') {
+      throw new ApiError(200, invalidData)
+    }
+    return row as unknown as UserProfile
+  },
+  async updateProfile(patch: Partial<UserProfile>): Promise<UserProfile> {
+    const data = await request('/profile/', undefined, patch, 'PATCH')
+    if (!data || typeof data !== 'object') throw new ApiError(200, invalidData)
+    return data as UserProfile
+  },
+  async providerConnections(signal?: AbortSignal): Promise<ProviderConnection[]> {
+    const data = await request('/provider-connections/', signal)
+    if (!Array.isArray(data)) throw new ApiError(200, invalidData)
+    return data as ProviderConnection[]
+  },
+  async saveProviderConnection(input: ProviderConnectionInput): Promise<ProviderConnection> {
+    const data = await request('/provider-connections/', undefined, input)
+    if (!isRow(data)) throw new ApiError(201, invalidData)
+    return data as unknown as ProviderConnection
+  },
+  async updateProviderConnection(id: number, patch: Partial<ProviderConnectionInput>): Promise<ProviderConnection> {
+    const data = await request('/provider-connections/' + id + '/', undefined, patch, 'PATCH')
+    if (!isRow(data) || data.id !== id) throw new ApiError(200, invalidData)
+    return data as unknown as ProviderConnection
+  },
+  async deleteProviderConnection(id: number): Promise<void> {
+    await request('/provider-connections/' + id + '/', undefined, undefined, 'DELETE')
+  },
+  async connectors(signal?: AbortSignal): Promise<Connector[]> {
+    const data = await request('/connectors/', signal)
+    if (!Array.isArray(data)) throw new ApiError(200, invalidData)
+    return data as Connector[]
+  },
+  async createConnector(input: ConnectorInput): Promise<Connector> {
+    const data = await request('/connectors/', undefined, input)
+    if (!isRow(data)) throw new ApiError(201, invalidData)
+    return data as unknown as Connector
+  },
+  async updateConnector(id: number, patch: ConnectorInput): Promise<Connector> {
+    const data = await request('/connectors/' + id + '/', undefined, patch, 'PATCH')
+    if (!isRow(data) || data.id !== id) throw new ApiError(200, invalidData)
+    return data as unknown as Connector
+  },
+  async deleteConnector(id: number): Promise<void> {
+    await request('/connectors/' + id + '/', undefined, undefined, 'DELETE')
+  },
+  async testConnector(id: number): Promise<Connector> {
+    const data = await request('/connectors/' + id + '/test/', undefined, {})
+    if (!isRow(data) || data.id !== id) throw new ApiError(200, invalidData)
+    return data as unknown as Connector
   },
 }

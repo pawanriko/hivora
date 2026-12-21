@@ -34,7 +34,7 @@ export type Session = { csrfToken: string; oauth: OAuthStatus } & (
   | { authenticated: false; username: null }
 )
 
-export type WorkspaceView = 'workflow' | 'chat' | 'automations' | 'executions' | 'agents' | 'providers' | 'audit'
+export type WorkspaceView = 'workflow' | 'chat' | 'automations' | 'executions' | 'agents' | 'providers' | 'connectors' | 'audit'
 export interface Usage {
   prompt_tokens?: number | null
   completion_tokens?: number | null
@@ -74,4 +74,33 @@ export interface AutomationChatReply {
   action: 'created' | 'updated' | 'clarify'
   automation: Automation | null
   changes: string[]
+}
+
+export interface UserProfile {
+  display_name: string
+  answers: Record<string, string | string[]>
+  onboarding_completed: boolean
+  tour_completed: boolean
+}
+export type ProviderKind = 'openrouter' | 'gemini' | 'groq' | 'custom' | 'codex' | 'chatgpt' | 'cursor' | 'claude'
+export interface ProviderConnection {
+  id: number; kind: ProviderKind; name: string; base_url: string; model: string
+  enabled: boolean; has_key: boolean; key_hint: string
+  created_at: string; updated_at: string
+}
+export interface ProviderConnectionInput {
+  kind: ProviderKind; name?: string; base_url?: string; model?: string
+  api_key?: string; enabled?: boolean
+}
+export interface Connector {
+  id: number; kind: 'mcp' | 'plugin'; name: string; description: string
+  transport: 'http' | 'stdio'; url: string; command: string; args: string[]
+  enabled: boolean; status: 'untested' | 'ok' | 'error' | 'stored'
+  tools_count: number | null; last_error: string; last_checked_at: string | null
+  created_at: string; updated_at: string
+}
+export interface ConnectorInput {
+  kind?: 'mcp' | 'plugin'; name?: string; description?: string
+  transport?: 'http' | 'stdio'; url?: string; command?: string; args?: string[]
+  enabled?: boolean
 }

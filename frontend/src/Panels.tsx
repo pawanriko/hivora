@@ -162,6 +162,7 @@ const destinations = [
   ['executions', 'Executions', 'history'],
   ['agents', 'Agents', 'layers'],
   ['providers', 'Providers', 'activity'],
+  ['connectors', 'Connectors', 'network'],
   ['audit', 'Audit', 'list-checks'],
 ] as const
 
