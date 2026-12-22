@@ -10,6 +10,7 @@ from rest_framework.views import APIView
 
 from .audit import record_agent, record_automation, record_decision
 from .models import Agent, ApprovalItem, Automation, Run, Task
+from .provider_keys import owner_user, provider_configured
 from .queue import (
     AgentsUnavailable,
     UnsafeGoal,
@@ -41,13 +42,14 @@ class HealthView(APIView):
                 cursor.fetchone()
         except DatabaseError:
             db = False
+        configured = provider_configured(owner_user()) if db else {}
         return Response(
             {
                 "status": "ok" if db else "degraded",
                 "db": db,
-                "groq_configured": bool(os.getenv("GROQ_API_KEY", "").strip()),
-                "gemini_configured": bool(os.getenv("GEMINI_API_KEY", "").strip()),
-                "openrouter_configured": bool(os.getenv("OPENROUTER_API_KEY", "").strip()),
+                "groq_configured": bool(configured.get("groq")),
+                "gemini_configured": bool(configured.get("gemini")),
+                "openrouter_configured": bool(configured.get("openrouter")),
             },
             status=status.HTTP_200_OK if db else status.HTTP_503_SERVICE_UNAVAILABLE,
         )

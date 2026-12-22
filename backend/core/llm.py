@@ -113,7 +113,10 @@ def _retry_delay(error, attempt):
     return min(delay, 2.0)
 
 
-def clean_text(value):
+PROVIDER_ORDER = ("openrouter", "gemini", "groq")
+
+
+def clean_text(value, extra_secrets=()):
     """Make provider or parsed text safe for storage and redact configured secrets."""
     # PostgreSQL text cannot store NUL or invalid Unicode. Never persist or
     # forward configured secrets if a provider echoes them.
@@ -129,8 +132,9 @@ def clean_text(value):
             "DJANGO_SECRET_KEY",
             "DATABASE_URL",
             "HIVORA_OWNER_PASSWORD",
+            "HIVORA_KEY_ENCRYPTION_SECRET",
         )
-    }
+    } | {str(secret).strip() for secret in extra_secrets if secret}
     for secret in sorted(secrets - {""}, key=len, reverse=True):
         value = value.replace(secret, "[REDACTED]")
     return value
@@ -239,13 +243,13 @@ def _parse_gemini(data):
         raise _ProviderError("invalid response") from None
 
 
-def _generation(data, prior_usage, provider, parse):
+def _generation(data, prior_usage, provider, parse, extra_secrets=()):
     usage = prior_usage + (_reported_usage(data, provider),)
     try:
         output = parse(data)
         if not isinstance(output, str) or not output.strip():
             raise _ProviderError("empty response")
-        output = clean_text(output).strip()
+        output = clean_text(output, extra_secrets).strip()
         if len(output) > MAX_OUTPUT_CHARS:
             raise _ProviderError("response exceeds output limit", "response_too_large")
         return _Generation(output, usage)
@@ -254,7 +258,7 @@ def _generation(data, prior_usage, provider, parse):
         raise
 
 
-def _groq(system, user, key, model, *, diagnostic=False):
+def _groq(system, user, key, model, *, diagnostic=False, extra_secrets=()):
     data, prior = _request_json(
         "https://api.groq.com/openai/v1/chat/completions",
         {"Authorization": f"Bearer {key}"},
@@ -268,10 +272,10 @@ def _groq(system, user, key, model, *, diagnostic=False):
         },
         provider="groq", retries=0 if diagnostic else MAX_RETRIES,
     )
-    return _generation(data, prior, "groq", _parse_groq)
+    return _generation(data, prior, "groq", _parse_groq, extra_secrets)
 
 
-def _gemini(system, user, key, model, *, diagnostic=False):
+def _gemini(system, user, key, model, *, diagnostic=False, extra_secrets=()):
     data, prior = _request_json(
         f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
         {"x-goog-api-key": key},
@@ -282,10 +286,10 @@ def _gemini(system, user, key, model, *, diagnostic=False):
         },
         provider="gemini", retries=0 if diagnostic else MAX_RETRIES,
     )
-    return _generation(data, prior, "gemini", _parse_gemini)
+    return _generation(data, prior, "gemini", _parse_gemini, extra_secrets)
 
 
-def _openrouter(system, user, key, model, *, diagnostic=False):
+def _openrouter(system, user, key, model, *, diagnostic=False, extra_secrets=()):
     data, prior = _request_json(
         "https://openrouter.ai/api/v1/chat/completions",
         {
@@ -303,10 +307,10 @@ def _openrouter(system, user, key, model, *, diagnostic=False):
         },
         provider="openrouter", retries=0 if diagnostic else MAX_RETRIES,
     )
-    return _generation(data, prior, "openrouter", _parse_openrouter)
+    return _generation(data, prior, "openrouter", _parse_openrouter, extra_secrets)
 
 
-def _provider_config(name, model_hint=None):
+def _provider_config(name, model_hint=None, credential=None):
     if name == "groq":
         key_env, model_env, default, allowed, generate = (
             "GROQ_API_KEY", "GROQ_MODEL", DEFAULT_GROQ_MODEL, GROQ_MODELS, _groq
@@ -322,12 +326,20 @@ def _provider_config(name, model_hint=None):
         )
     else:
         raise _ProviderError("unknown provider", "invalid_provider")
-    key = os.getenv(key_env, "").strip()
+    # A saved (in-app) credential wins over the server env key.
+    credential = credential or {}
+    key = (credential.get("key") or "").strip() or os.getenv(key_env, "").strip()
     hint_ok = isinstance(model_hint, str) and (
         model_hint in allowed
         or (name == "openrouter" and _openrouter_model_allowed(model_hint))
     )
-    model = model_hint if hint_ok else (os.getenv(model_env, "").strip() or default)
+    saved_model = (credential.get("model") or "").strip()
+    saved_ok = saved_model in allowed or (
+        name == "openrouter" and _openrouter_model_allowed(saved_model)
+    )
+    model = model_hint if hint_ok else (
+        saved_model if saved_ok else (os.getenv(model_env, "").strip() or default)
+    )
     if not key:
         raise _ProviderError("key not configured", "missing_key")
     if any(not 33 <= ord(character) <= 126 for character in key):
@@ -339,8 +351,15 @@ def _provider_config(name, model_hint=None):
     return key, model, generate
 
 
-def diagnostic_model(name):
+def diagnostic_model(name, credential=None):
     """Report an allowlisted configured model even when the key is missing."""
+    saved = ((credential or {}).get("model") or "").strip()
+    if saved:
+        allowed = {"groq": GROQ_MODELS, "gemini": GEMINI_MODELS}.get(name)
+        if allowed is not None and saved in allowed:
+            return saved
+        if name == "openrouter" and _openrouter_model_allowed(saved):
+            return saved
     if name == "groq":
         model = os.getenv("GROQ_MODEL", "").strip() or DEFAULT_GROQ_MODEL
         return model if model in GROQ_MODELS else None
@@ -353,24 +372,50 @@ def diagnostic_model(name):
     return None
 
 
-def chat(system: str, user: str, model_hint: str | None = None) -> ChatResult:
-    """Try Groq, then Gemini, then OpenRouter. Only explicitly allowlisted free model IDs are sent.
+def _hint_provider(model_hint):
+    if model_hint in PROVIDER_ORDER:
+        return model_hint
+    if model_hint in GROQ_MODELS:
+        return "groq"
+    if model_hint in GEMINI_MODELS:
+        return "gemini"
+    if _openrouter_model_allowed(model_hint):
+        return "openrouter"
+    return None
 
-    Legacy provider hints are accepted. An exact allowlisted model hint can select
-    that provider's model, while the provider order remains fixed.
+
+def chat(system: str, user: str, model_hint: str | None = None, credentials=None) -> ChatResult:
+    """Try OpenRouter, then Gemini, then Groq (the UI order).
+
+    A provider/model hint moves that provider to the front. ``credentials``
+    maps provider name -> {"key": saved_key, "model": saved_model} from the
+    user's in-app connections; saved keys win over server env keys, which
+    remain the fallback. Only allowlisted free model IDs are sent.
     """
     started = time.monotonic()
     if not isinstance(system, str) or not isinstance(user, str):
         raise LLMError("System and user messages must be strings.")
     if len(system) > MAX_INPUT_CHARS or len(user) > MAX_INPUT_CHARS:
         raise LLMError("Prompt exceeds the configured size limit.")
-    system, user = clean_text(system), clean_text(user)
+    credentials = credentials or {}
+    saved_secrets = tuple(
+        (cred or {}).get("key", "") for cred in credentials.values()
+    )
+    system = clean_text(system, saved_secrets)
+    user = clean_text(user, saved_secrets)
+    order = list(PROVIDER_ORDER)
+    preferred = _hint_provider(model_hint)
+    if preferred:
+        order.remove(preferred)
+        order.insert(0, preferred)
     failures = []
     usage = ()
-    for name in ("groq", "gemini", "openrouter"):
+    for name in order:
         try:
-            key, model, generate = _provider_config(name, model_hint)
-            result = generate(system, user, key, model)
+            key, model, generate = _provider_config(
+                name, model_hint, credentials.get(name)
+            )
+            result = generate(system, user, key, model, extra_secrets=saved_secrets)
             usage += result.usage
             prompt, completion = result.usage[-1]
             return ChatResult(
@@ -381,6 +426,6 @@ def chat(system: str, user: str, model_hint: str | None = None) -> ChatResult:
                 usage=usage,
             )
         except _ProviderError as error:
-            failures.append(f"{name}: {error}")
+            failures.append(f"{name}: {error} ({error.code})")
             usage += error.usage
     raise LLMError("All providers unavailable (" + "; ".join(failures) + ").", usage=usage)

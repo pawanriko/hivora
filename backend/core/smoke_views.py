@@ -32,6 +32,6 @@ class ProviderSmokeView(APIView):
                 status=429,
             )
         try:
-            return Response(smoke_provider(data["provider"]))
+            return Response(smoke_provider(data["provider"], request.user))
         finally:
             _smoke_slot.release()

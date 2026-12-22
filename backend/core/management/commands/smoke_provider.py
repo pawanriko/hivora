@@ -4,6 +4,7 @@ import json
 
 from django.core.management.base import BaseCommand, CommandError
 
+from core.provider_keys import owner_user
 from core.smoke import PROVIDERS, smoke_provider
 
 
@@ -14,7 +15,7 @@ class Command(BaseCommand):
         parser.add_argument("--provider", choices=PROVIDERS, default="auto")
 
     def handle(self, *args, **options):
-        result = smoke_provider(options["provider"])
+        result = smoke_provider(options["provider"], owner_user())
         self.stdout.write(json.dumps(result, sort_keys=True))
         if not result["ok"]:
             raise CommandError("Provider smoke check failed.")

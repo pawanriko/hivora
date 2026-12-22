@@ -201,7 +201,8 @@ def plan_from_steps(step_slugs, agents) -> list[PlanTask]:
 
 
 def plan(
-    goal: str, agents: Iterable[Agent] | Mapping[str, Agent], *, on_call=None
+    goal: str, agents: Iterable[Agent] | Mapping[str, Agent], *, on_call=None,
+    credentials=None, profile_context="", model_hint=None,
 ) -> list[PlanTask]:
     roster = agents.values() if isinstance(agents, Mapping) else agents
     enabled = {a.slug: a for a in roster if a.enabled}
@@ -217,6 +218,8 @@ def plan(
         )
 
     system = boss.system_prompt + "\n" + _FORMAT
+    if profile_context:
+        system += "\n" + profile_context
     payload = {
         "goal": goal,
         "enabled_agents": {slug: a.role for slug, a in enabled.items()},
@@ -224,7 +227,7 @@ def plan(
     }
     for _ in range(2):
         try:
-            reply = llm.chat(system, json.dumps(payload), model_hint=boss.model)
+            reply = llm.chat(system, json.dumps(payload), model_hint=model_hint or boss.model, credentials=credentials)
         except llm.LLMError as error:
             if on_call:
                 on_call(error)
