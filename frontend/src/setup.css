@@ -115,3 +115,4 @@
 .tour-card p { margin: 0 0 6px; color: var(--muted); font-size: 14px; }
 .tour-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; flex-wrap: wrap; }
 .setup-overlay { position: fixed; inset: 0; z-index: 95; overflow-y: auto; background: var(--bg); }
+.setup-ok { color: var(--accent, #2e9e6b); font-size: 13px; margin: 6px 0 0; }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from './api'
 import { BrandMark, Icon } from './Icon'
-import type { Connector, ProviderConnection, ProviderKind, UserProfile, WorkspaceView } from './types'
+import type { Connector, ProviderConnection, ProviderKind, ProviderTestResult, UserProfile, WorkspaceView } from './types'
 import './setup.css'
 
 /* ---------- Splash ---------- */
@@ -26,25 +26,50 @@ const CODING_TOOLS: { kind: ProviderKind; label: string; hint: string }[] = [
   { kind: 'claude', label: 'Claude', hint: 'Anthropic API key' },
 ]
 
-function KeyCard({ kind, label, hint, connection, onSaved }: {
+function TestResult({ result }: { result: ProviderTestResult }) {
+  if (result.ok) {
+    return <p className="setup-ok" role="status">
+      ✓ Key works{result.model ? ' · ' + result.model : ''}
+      {result.latency_ms != null ? ' · ' + result.latency_ms + ' ms' : ''}
+    </p>
+  }
+  return <p className="setup-error" role="alert">
+    ✗ {result.error?.message ?? 'Test failed.'}
+    {result.error?.code ? ' (' + result.error.code +
+      (result.error.http_status != null ? ' · HTTP ' + result.error.http_status : '') + ')' : ''}
+  </p>
+}
+
+function KeyCard({ kind, label, hint, connection, storedOnly, disabled, onSaved }: {
   kind: ProviderKind; label: string; hint: string
-  connection?: ProviderConnection; onSaved: () => void
+  connection?: ProviderConnection; storedOnly?: boolean; disabled?: boolean
+  onSaved: () => void
 }) {
   const [key, setKey] = useState('')
   const [busy, setBusy] = useState(false)
+  const [testing, setTesting] = useState(false)
+  const [result, setResult] = useState<ProviderTestResult | null>(null)
   const [error, setError] = useState('')
+  async function runTest(id: number) {
+    setTesting(true); setResult(null); setError('')
+    try { setResult(await api.testProviderConnection(id)) }
+    catch (e) { setError(e instanceof Error ? e.message : 'Test failed.') }
+    finally { setTesting(false) }
+  }
   async function save() {
     if (!key.trim() || busy) return
-    setBusy(true); setError('')
+    setBusy(true); setError(''); setResult(null)
     try {
-      await api.saveProviderConnection({ kind, api_key: key.trim() })
+      const saved = await api.saveProviderConnection({ kind, api_key: key.trim() })
       setKey(''); onSaved()
+      // Auto-test right after save so the user sees whether the key works.
+      await runTest(saved.id)
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not save key.') }
     finally { setBusy(false) }
   }
   async function remove() {
     if (!connection || busy) return
-    setBusy(true)
+    setBusy(true); setError(''); setResult(null)
     try { await api.deleteProviderConnection(connection.id); onSaved() }
     catch (e) { setError(e instanceof Error ? e.message : 'Could not remove.') }
     finally { setBusy(false) }
@@ -52,54 +77,70 @@ function KeyCard({ kind, label, hint, connection, onSaved }: {
   return <div className="connect-card">
     <div className="connect-card-head">
       <strong>{label}</strong>
-      {connection?.has_key
-        ? <span className="connect-badge">Connected · {connection.key_hint}</span>
-        : <span className="connect-hint">{hint}</span>}
+      {connection?.key_unreadable
+        ? <span className="connect-badge">Key unreadable — paste again</span>
+        : connection?.has_key
+          ? <span className="connect-badge">Connected · {connection.key_hint}</span>
+          : <span className="connect-hint">{hint}</span>}
     </div>
+    {storedOnly && <p className="connect-hint">Stored only — Hivora is key ko use nahi karta, sirf save rakhta hai.</p>}
     <div className="connect-row">
-      <input type="password" value={key} autoComplete="off" spellCheck={false}
+      <input type="password" value={key} autoComplete="off" spellCheck={false} disabled={disabled}
         placeholder={connection?.has_key ? 'Paste a new key to replace' : 'Paste API key'}
         aria-label={label + ' API key'} onChange={e => setKey(e.target.value)}
         onKeyDown={e => { if (e.key === 'Enter') void save() }} />
-      <button type="button" disabled={!key.trim() || busy} onClick={() => void save()}>
+      <button type="button" disabled={!key.trim() || busy || disabled} onClick={() => void save()}>
         {busy ? 'Saving…' : connection?.has_key ? 'Replace' : 'Connect'}
       </button>
+      {connection?.has_key && <button type="button" className="setup-primary" disabled={testing || busy}
+        aria-label={'Test ' + label + ' key'}
+        onClick={() => void runTest(connection.id)}>
+        {testing ? 'Testing…' : 'Test key'}
+      </button>}
       {connection?.has_key && <button type="button" className="connect-remove" disabled={busy} onClick={() => void remove()}>Remove</button>}
     </div>
+    {testing && <p className="connect-hint" role="status">Key test ho rahi hai…</p>}
+    {result && <TestResult result={result} />}
     {error && <p className="setup-error" role="alert">{error}</p>}
   </div>
 }
 
 export function ConnectPanel() {
-  const [connections, setConnections] = useState<ProviderConnection[]>([])
+  const [connections, setConnections] = useState<ProviderConnection[] | null>(null)
   const [error, setError] = useState('')
   const [showCustom, setShowCustom] = useState(false)
   const [custom, setCustom] = useState({ name: '', base_url: '', model: '', api_key: '' })
   const [busy, setBusy] = useState(false)
 
+  const [customResults, setCustomResults] = useState<Record<number, ProviderTestResult>>({})
+  const [customBusy, setCustomBusy] = useState<number | null>(null)
   async function reload() {
-    try { setConnections(await api.providerConnections()) }
+    try { setConnections(await api.providerConnections()); setError('') }
     catch (e) { setError(e instanceof Error ? e.message : 'Could not load connections.') }
   }
   useEffect(() => { void reload() }, [])
-  const byKind = (kind: ProviderKind) => connections.find(c => c.kind === kind)
-  const customs = connections.filter(c => c.kind === 'custom')
+  const byKind = (kind: ProviderKind) => connections?.find(c => c.kind === kind)
+  const customs = (connections ?? []).filter(c => c.kind === 'custom')
+  const loading = connections === null
 
   async function addCustom() {
     if (busy) return
     setBusy(true); setError('')
     try {
-      await api.saveProviderConnection({ kind: 'custom', ...custom })
+      const saved = await api.saveProviderConnection({ kind: 'custom', ...custom })
       setCustom({ name: '', base_url: '', model: '', api_key: '' })
-      setShowCustom(false); void reload()
+      setShowCustom(false); await reload()
+      const testResult = await api.testProviderConnection(saved.id)
+      setCustomResults(prev => ({ ...prev, [saved.id]: testResult }))
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not add provider.') }
     finally { setBusy(false) }
   }
 
   return <div className="connect-panel">
     <h3>Free providers</h3>
-    <p className="setup-sub">Keys are encrypted on the server and never shown back in full.</p>
-    {FREE_PROVIDERS.map(p => <KeyCard key={p.kind} {...p} connection={byKind(p.kind)} onSaved={() => void reload()} />)}
+    <p className="setup-sub">Keys are encrypted on the server and never shown back in full. Save karte hi key auto-test hogi; baad me kabhi bhi <strong>Test key</strong> dabao.</p>
+    {loading && <p className="setup-sub" role="status">Saved connections load ho rahe hain…</p>}
+    {FREE_PROVIDERS.map(p => <KeyCard key={p.kind} {...p} connection={byKind(p.kind)} disabled={loading} onSaved={() => void reload()} />)}
 
     <button type="button" className="setup-ghost" onClick={() => setShowCustom(v => !v)}>
       <Icon name="plus" size={15} /> Add provider
@@ -111,20 +152,48 @@ export function ConnectPanel() {
         <label>Model<input value={custom.model} onChange={e => setCustom({ ...custom, model: e.target.value })} placeholder="model-id" /></label>
         <label>API key<input type="password" value={custom.api_key} autoComplete="off" onChange={e => setCustom({ ...custom, api_key: e.target.value })} placeholder="Paste API key" /></label>
       </div>
-      <button type="button" className="setup-primary" disabled={busy || !custom.name.trim() || !custom.base_url.trim()} onClick={() => void addCustom()}>
-        {busy ? 'Adding…' : 'Add custom provider'}
-      </button>
+      <p className="connect-hint">Custom provider stored only hai — Hivora isse call nahi karta.</p>
+      <div className="connect-row">
+        <button type="button" className="setup-primary" disabled={busy || !custom.name.trim() || !custom.base_url.trim()} onClick={() => void addCustom()}>
+          {busy ? 'Adding…' : 'Add custom provider'}
+        </button>
+        <button type="button" className="setup-ghost" disabled={busy}
+          onClick={() => { setShowCustom(false); setCustom({ name: '', base_url: '', model: '', api_key: '' }) }}>
+          Cancel
+        </button>
+      </div>
     </div>}
     {customs.map(c => <div className="connect-card" key={c.id}>
       <div className="connect-card-head"><strong>{c.name || 'Custom'}</strong>
         <span className="connect-badge">{c.has_key ? 'Connected · ' + c.key_hint : 'No key'}</span></div>
-      <p className="connect-hint">{c.base_url}{c.model ? ' · ' + c.model : ''}</p>
-      <button type="button" className="connect-remove" onClick={() => void api.deleteProviderConnection(c.id).then(reload)}>Remove</button>
+      <p className="connect-hint">{c.base_url}{c.model ? ' · ' + c.model : ''} · Stored only</p>
+      <div className="connect-row">
+        <button type="button" className="setup-primary" disabled={customBusy === c.id}
+          aria-label={'Test ' + (c.name || 'custom') + ' key'}
+          onClick={() => void (async () => {
+            setCustomBusy(c.id); setError('')
+            try {
+              const result = await api.testProviderConnection(c.id)
+              setCustomResults(prev => ({ ...prev, [c.id]: result }))
+            } catch (e) { setError(e instanceof Error ? e.message : 'Test failed.') }
+            finally { setCustomBusy(null) }
+          })()}>
+          {customBusy === c.id ? 'Testing…' : 'Test key'}
+        </button>
+        <button type="button" className="connect-remove" disabled={customBusy === c.id}
+          onClick={() => void (async () => {
+            setCustomBusy(c.id); setError('')
+            try { await api.deleteProviderConnection(c.id); await reload() }
+            catch (e) { setError(e instanceof Error ? e.message : 'Could not remove.') }
+            finally { setCustomBusy(null) }
+          })()}>Remove</button>
+      </div>
+      {customResults[c.id] && <TestResult result={customResults[c.id]} />}
     </div>)}
 
     <h3>Coding tools</h3>
-    <p className="setup-sub">Connect the tools you already use — just paste the key.</p>
-    {CODING_TOOLS.map(p => <KeyCard key={p.kind} {...p} connection={byKind(p.kind)} onSaved={() => void reload()} />)}
+    <p className="setup-sub">Stored only — ye keys Hivora use nahi karta, sirf save rehti hain.</p>
+    {CODING_TOOLS.map(p => <KeyCard key={p.kind} {...p} storedOnly connection={byKind(p.kind)} disabled={loading} onSaved={() => void reload()} />)}
     {error && <p className="setup-error" role="alert">{error}</p>}
   </div>
 }
@@ -165,7 +234,8 @@ export function ConnectorsPanel() {
   return <div className="connect-panel">
     <h3>Plugins &amp; MCP servers</h3>
     <p className="setup-sub">
-      HTTP MCP servers can be tested live (initialize + tools list). Stdio servers are
+      Configuration only — agents abhi connectors ke tools use nahi karte. HTTP MCP
+      servers can be tested live (initialize + tools list). Stdio servers are
       stored as configuration only — Hivora does not run local commands on the server.
     </p>
     {connectors.map(c => <div className="connect-card" key={c.id}>
@@ -227,9 +297,13 @@ export function OnboardingWizard({ profile, onDone }: {
 }) {
   const [step, setStep] = useState(0)
   const [name, setName] = useState(profile.display_name)
-  const [useCase, setUseCase] = useState<string[]>([])
-  const [workType, setWorkType] = useState('')
-  const [goal, setGoal] = useState('')
+  const savedUseCase = profile.answers?.use_case
+  const [useCase, setUseCase] = useState<string[]>(
+    Array.isArray(savedUseCase) ? savedUseCase : savedUseCase ? [savedUseCase] : [])
+  const [workType, setWorkType] = useState(
+    typeof profile.answers?.work_type === 'string' ? profile.answers.work_type : '')
+  const [goal, setGoal] = useState(
+    typeof profile.answers?.goal === 'string' ? profile.answers.goal : '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -242,7 +316,7 @@ export function OnboardingWizard({ profile, onDone }: {
   async function finish() {
     const saved = await save({
       display_name: name.trim(),
-      answers: { use_case: useCase, work_type: workType, goal: goal.trim() },
+      answers: { ...profile.answers, use_case: useCase, work_type: workType, goal: goal.trim() },
       onboarding_completed: true,
     })
     if (saved) onDone(saved)
@@ -286,7 +360,7 @@ export function OnboardingWizard({ profile, onDone }: {
             data-active={workType === w} onClick={() => setWorkType(workType === w ? '' : w)}>{w}</button>)}
         </div>
         <p className="setup-label">One goal for your agents (optional)</p>
-        <input className="setup-input" value={goal} maxLength={200}
+        <input className="setup-input" value={goal} maxLength={200} title={goal}
           placeholder="e.g. Daily content + coding help" aria-label="Your goal"
           onChange={e => setGoal(e.target.value)} />
         <div className="setup-actions">

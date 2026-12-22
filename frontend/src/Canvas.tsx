@@ -312,11 +312,11 @@ export function Canvas({ agents, run, goal, selected, onSelect, replayStep, fitK
     </button>
     <div className="hv-tools" role="group" aria-label="Canvas controls">
       <button type="button" title="Zoom out" aria-label="Zoom out" disabled={camera.zoom <= .25}
-        onClick={() => zoomCenter(1 / 1.2)}><Icon name="minus" size={14} /></button>
+        onClick={() => zoomCenter(1 / 1.35)}><Icon name="minus" size={14} /></button>
       <button type="button" title="Zoom to 100%" aria-label="Zoom to 100%"
         onClick={() => zoomCenter(1 / camera.zoom)}>{Math.round(camera.zoom * 100)}%</button>
       <button type="button" title="Zoom in" aria-label="Zoom in" disabled={camera.zoom >= 2.5}
-        onClick={() => zoomCenter(1.2)}><Icon name="plus" size={14} /></button>
+        onClick={() => zoomCenter(1.35)}><Icon name="plus" size={14} /></button>
       <span />
       <button type="button" title="Fit view" aria-label="Fit view"
         onClick={() => fit(points)}><Icon name="scan" size={14} /></button>

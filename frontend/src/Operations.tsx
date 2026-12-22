@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from './api'
 import { Icon } from './Icon'
 import { tokenCount, totalTokens } from './usage'
-import type { AuditEntry, ProviderChoice, ProviderResult } from './types'
+import type { AuditEntry, ProviderChoice, ProviderConnection, ProviderResult } from './types'
 import './operations.css'
 
 function problem(error: unknown) {
@@ -15,7 +15,12 @@ export function Providers() {
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
   const current = useRef<AbortController | null>(null)
+  const [connections, setConnections] = useState<ProviderConnection[]>([])
   useEffect(() => () => current.current?.abort(), [])
+  useEffect(() => {
+    api.providerConnections().then(setConnections).catch(() => {})
+  }, [])
+  const connectedKinds = connections.filter(c => c.has_key && c.enabled).map(c => c.kind)
 
   async function test() {
     if (current.current) return
@@ -38,7 +43,10 @@ export function Providers() {
   return <section className="ops-view" aria-label="Provider check">
     <div className="ops-card">
       <h2>Test a connection</h2>
-      <p>Send a short test prompt using the server’s API keys. This uses provider quota.</p>
+      <p>Send a short test prompt using your saved key (Connectors page) or the server’s API key. This uses provider quota.</p>
+      <p>{connectedKinds.length
+        ? 'Connected: ' + connectedKinds.join(', ')
+        : 'Koi provider connected nahi hai — Connectors page se free key add karo.'}</p>
       <div className="ops-controls">
         <label>Provider
           <select disabled={pending} value={provider} onChange={e => {
@@ -47,9 +55,9 @@ export function Providers() {
             setError('')
           }}>
             <option value="auto">Auto</option>
-            <option value="groq">Groq</option>
-            <option value="gemini">Gemini</option>
-            <option value="openrouter">OpenRouter</option>
+            <option value="openrouter">OpenRouter{connectedKinds.includes('openrouter') ? ' (connected)' : ''}</option>
+            <option value="gemini">Gemini{connectedKinds.includes('gemini') ? ' (connected)' : ''}</option>
+            <option value="groq">Groq{connectedKinds.includes('groq') ? ' (connected)' : ''}</option>
           </select>
         </label>
         <button type="button" onClick={test} disabled={pending}>

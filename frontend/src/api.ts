@@ -1,4 +1,4 @@
-import type { AuditEntry, Connector, ConnectorInput, ProviderConnection, ProviderConnectionInput, UserProfile, Automation, AutomationChatReply, AutomationInput, ProviderChoice, ProviderResult, Agent, ApprovalItem, ManagedAgent, RunDetail, RunSummary, Session, Task } from './types'
+import type { AuditEntry, Connector, ConnectorInput, ProviderConnection, ProviderConnectionInput, ProviderTestResult, UserProfile, Automation, AutomationChatReply, AutomationInput, ProviderChoice, ProviderResult, Agent, ApprovalItem, ManagedAgent, RunDetail, RunSummary, Session, Task } from './types'
 
 export type Decision = 'approve' | 'reject'
 
@@ -25,7 +25,12 @@ export class ApiError extends Error {
 
 function errorMessage(status: number, data: unknown): string {
   if (status === 401) return 'Invalid username or password.'
-  if (status === 403) return 'Your session is no longer valid. Sign in again.'
+  const detail = data && typeof data === 'object' && 'detail' in data &&
+    typeof data.detail === 'string' ? data.detail : ''
+  if (status === 403 && /csrf/i.test(detail)) {
+    return 'Security token expired (CSRF). Page reload karke dobara try karo — session abhi bhi valid ho sakta hai.'
+  }
+  if (status === 403 && !detail) return 'Your session is no longer valid. Sign in again.'
   if (data && typeof data === 'object') {
     if ('detail' in data && typeof data.detail === 'string') return data.detail
     for (const [field, errors] of Object.entries(data)) {
@@ -40,6 +45,7 @@ const invalidData = 'Unexpected API response. Check VITE_API_URL and the Django 
 
 async function request(
   path: string, signal?: AbortSignal, body?: object, method = body ? 'POST' : 'GET', download?: 'md' | 'json',
+  timeoutMs = 30_000,
 ): Promise<unknown> {
   const url = base + path
   if (new URL(url, location.href).origin !== location.origin) {
@@ -58,7 +64,7 @@ async function request(
   const cancel = () => controller.abort()
   if (signal?.aborted) throw new DOMException('Request canceled', 'AbortError')
   signal?.addEventListener('abort', cancel, { once: true })
-  const timeout = setTimeout(cancel, 30_000)
+  const timeout = setTimeout(cancel, timeoutMs)
   try {
     const response = await fetch(url, {
       method,
@@ -71,11 +77,6 @@ async function request(
       signal: controller.signal,
     })
     if (response.status === 204 && method === 'DELETE') return
-    if ((response.status === 401 || response.status === 403) &&
-        !path.startsWith('/auth/') && token && token === csrfToken && !signal?.aborted) {
-      csrfToken = ''
-      window.dispatchEvent(new Event(sessionExpired))
-    }
     if (download && response.ok) {
       const type = response.headers.get('content-type')?.split(';')[0]
       const expected = download === 'md' ? 'text/markdown' : 'application/json'
@@ -86,7 +87,17 @@ async function request(
       if (error instanceof SyntaxError) return null
       throw error
     })
-    if (!response.ok) throw new ApiError(response.status, errorMessage(response.status, data))
+    if (!response.ok) {
+      const detail = data && typeof data === 'object' && 'detail' in data &&
+        typeof data.detail === 'string' ? data.detail : ''
+      const csrfFailure = /csrf/i.test(detail)
+      if ((response.status === 401 || response.status === 403) && !csrfFailure &&
+          !path.startsWith('/auth/') && token && token === csrfToken && !signal?.aborted) {
+        csrfToken = ''
+        window.dispatchEvent(new Event(sessionExpired))
+      }
+      throw new ApiError(response.status, errorMessage(response.status, data))
+    }
     if (data === null) throw new ApiError(response.status, invalidData)
     return data
   } catch (error) {
@@ -210,6 +221,7 @@ function isAutomation(value: unknown): value is Automation {
     typeof value.trigger === 'string' &&
     ['manual', 'hourly', 'daily', 'weekly'].includes(value.trigger) &&
     typeof value.enabled === 'boolean' &&
+    (value.run_time === null || value.run_time === undefined || typeof value.run_time === 'string') &&
     timestamp(value.next_run_at) && timestamp(value.last_run_at)
 }
 
@@ -221,7 +233,7 @@ type AgentInput = Omit<ManagedAgent, 'id'>
 
 export const api = {
   async smoke(provider: ProviderChoice, signal?: AbortSignal): Promise<ProviderResult> {
-    const data = await request('/providers/smoke/', signal, { provider })
+    const data = await request('/providers/smoke/', signal, { provider }, 'POST', undefined, 60_000)
     if (!isSmokeResult(data)) throw new ApiError(200, invalidData)
     return data
   },
@@ -272,9 +284,11 @@ export const api = {
   async runAutomation(id: number): Promise<RunDetail> {
     return detail(await request('/automations/' + id + '/run/', undefined, {}))
   },
-  async automationChat(message: string, automationId: number | null): Promise<AutomationChatReply> {
-    const body = automationId === null ? { message } : { message, automation_id: automationId }
-    const data = await request('/automation-chat/', undefined, body)
+  async automationChat(message: string, automationId: number | null, idempotencyKey?: string): Promise<AutomationChatReply> {
+    const body: Record<string, unknown> = automationId === null ? { message } : { message, automation_id: automationId }
+    if (idempotencyKey && automationId === null) body.idempotency_key = idempotencyKey
+    // Provider chain can take minutes; a 30s timeout caused duplicate creates on retry.
+    const data = await request('/automation-chat/', undefined, body, 'POST', undefined, 150_000)
     if (!data || typeof data !== 'object') throw new ApiError(200, invalidData)
     const row = data as Record<string, unknown>
     if (typeof row.reply !== 'string' ||
@@ -393,8 +407,15 @@ export const api = {
   async deleteConnector(id: number): Promise<void> {
     await request('/connectors/' + id + '/', undefined, undefined, 'DELETE')
   },
+  async testProviderConnection(id: number): Promise<ProviderTestResult> {
+    const data = await request('/provider-connections/' + id + '/test/', undefined, {}, 'POST', undefined, 60_000)
+    if (!data || typeof data !== 'object' || typeof (data as Record<string, unknown>).ok !== 'boolean') {
+      throw new ApiError(200, invalidData)
+    }
+    return data as ProviderTestResult
+  },
   async testConnector(id: number): Promise<Connector> {
-    const data = await request('/connectors/' + id + '/test/', undefined, {})
+    const data = await request('/connectors/' + id + '/test/', undefined, {}, 'POST', undefined, 60_000)
     if (!isRow(data) || data.id !== id) throw new ApiError(200, invalidData)
     return data as unknown as Connector
   },

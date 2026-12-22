@@ -31,6 +31,7 @@ export function AutomationChat({ onOpenAutomations }: { onOpenAutomations: () =>
   const [contextId, setContextId] = useState<number | null>(null)
   const [known, setKnown] = useState<Automation[]>([])
   const scrollRef = useRef<HTMLDivElement>(null)
+  const idempotencyKeys = useRef(new Map<string, string>())
 
   async function reloadKnown() {
     try { setKnown(await api.automations()) } catch { /* Selector is optional. */ }
@@ -49,8 +50,15 @@ export function AutomationChat({ onOpenAutomations }: { onOpenAutomations: () =>
     setBusy(true)
     setDraft('')
     setMessages(current => [...current, { id: nextId++, role: 'user', text: message }])
+    // Same message retried (e.g. after a timeout) reuses its key, so the
+    // server returns the already-created automation instead of a duplicate.
+    const keyFor = contextId + ':' + message
+    if (!idempotencyKeys.current.has(keyFor)) {
+      idempotencyKeys.current.set(keyFor,
+        (crypto.randomUUID?.() ?? String(Date.now()) + '-' + Math.random()).replace(/[^A-Za-z0-9_-]/g, ''))
+    }
     try {
-      const reply = await api.automationChat(message, contextId)
+      const reply = await api.automationChat(message, contextId, idempotencyKeys.current.get(keyFor))
       if (reply.automation) {
         setContextId(reply.automation.id)
         setKnown(current => [
@@ -107,7 +115,7 @@ export function AutomationChat({ onOpenAutomations }: { onOpenAutomations: () =>
         </select>
       </label>
       {context && <span className="chat-context" title={context.goal}>
-        {context.trigger} · {context.enabled ? 'enabled' : 'disabled'}
+        {context.trigger}{context.run_time ? ' · ' + context.run_time + ' IST' : ''} · {context.enabled ? 'enabled' : 'disabled'}
         {context.steps.length ? ' · ' + context.steps.join(', ') : ''}
       </span>}
       <button type="button" className="chat-clear" disabled={busy}
@@ -141,7 +149,8 @@ export function AutomationChat({ onOpenAutomations }: { onOpenAutomations: () =>
               <div>
                 <strong>{message.reply.automation.name}</strong>
                 <span>
-                  {message.reply.automation.trigger} ·{' '}
+                  {message.reply.automation.trigger}
+                  {message.reply.automation.run_time ? ' · ' + message.reply.automation.run_time + ' IST' : ''} ·{' '}
                   {message.reply.automation.enabled ? 'enabled' : 'disabled'} ·{' '}
                   {message.reply.automation.steps.length
                     ? message.reply.automation.steps.join(' → ')

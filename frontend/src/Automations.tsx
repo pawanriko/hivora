@@ -13,14 +13,14 @@ const triggers = [
 
 const models = [
   ['', 'Each agent’s own model'],
-  ['groq', 'Groq'],
-  ['gemini', 'Gemini'],
   ['openrouter', 'OpenRouter (free)'],
+  ['gemini', 'Gemini'],
+  ['groq', 'Groq'],
   ['openrouter/free', 'OpenRouter free router'],
 ] as const
 
 const blank: AutomationInput = {
-  name: '', goal: '', steps: [], model: '', trigger: 'manual', enabled: true,
+  name: '', goal: '', steps: [], model: '', trigger: 'manual', enabled: true, run_time: null,
 }
 
 function when(value: string | null) {
@@ -34,7 +34,11 @@ export function Automations({ agents, onRun }: {
   const [items, setItems] = useState<Automation[]>([])
   const [form, setForm] = useState<AutomationInput>(blank)
   const [editing, setEditing] = useState<number | null>(null)
-  const [pending, setPending] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [runningId, setRunningId] = useState<number | null>(null)
+  const [deletingId, setDeletingId] = useState<number | null>(null)
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null)
+  const pending = saving
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const specialists = agents.filter(agent => agent.slug !== 'orchestrator')
@@ -57,7 +61,7 @@ export function Automations({ agents, onRun }: {
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (pending) return
-    setPending(true); setError(''); setNotice('')
+    setSaving(true); setError(''); setNotice('')
     try {
       if (editing === null) {
         await api.createAutomation(form)
@@ -70,7 +74,7 @@ export function Automations({ agents, onRun }: {
       await reload()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save the automation.')
-    } finally { setPending(false) }
+    } finally { setSaving(false) }
   }
 
   function edit(item: Automation) {
@@ -78,31 +82,35 @@ export function Automations({ agents, onRun }: {
     setForm({
       name: item.name, goal: item.goal, steps: [...item.steps],
       model: item.model, trigger: item.trigger, enabled: item.enabled,
+      run_time: item.run_time ?? null,
     })
     setError(''); setNotice('')
   }
 
   async function remove(item: Automation) {
-    if (!window.confirm(`Delete automation “${item.name}”? Past runs stay in history.`)) return
-    setPending(true); setError('')
+    if (deletingId !== null) return
+    setDeletingId(item.id); setError(''); setNotice('')
     try {
       await api.deleteAutomation(item.id)
       if (editing === item.id) { setEditing(null); setForm(blank) }
-      setNotice('Automation deleted.')
+      setConfirmDeleteId(null)
+      setNotice(`Automation “${item.name}” deleted.`)
       await reload()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not delete the automation.')
-    } finally { setPending(false) }
+    } finally { setDeletingId(null) }
   }
 
   async function runNow(item: Automation) {
-    setPending(true); setError('')
+    if (runningId !== null) return
+    setRunningId(item.id); setError(''); setNotice('')
     try {
       const run = await api.runAutomation(item.id)
+      setNotice(`“${item.name}” started — run #${run.id} Workflow me dikhega.`)
       onRun(run.id)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not start the automation.')
-    } finally { setPending(false) }
+    } finally { setRunningId(null) }
   }
 
   return <section className="auto-view" aria-label="Automations">
@@ -137,6 +145,11 @@ export function Automations({ agents, onRun }: {
             {triggers.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </label>
+        {(form.trigger === 'daily' || form.trigger === 'weekly') && <label>Time (IST)
+          <input type="time" value={form.run_time ?? ''} disabled={pending}
+            aria-label="Run time (IST)"
+            onChange={e => setForm({ ...form, run_time: e.target.value || null })} />
+        </label>}
         <label>Provider / model
           <select value={form.model} disabled={pending}
             onChange={e => setForm({ ...form, model: e.target.value })}>
@@ -171,20 +184,27 @@ export function Automations({ agents, onRun }: {
             {item.enabled ? 'Enabled' : 'Disabled'}
           </span>
         </header>
-        <p>{item.goal}</p>
+        <p title={item.goal}>{item.goal}</p>
         <dl>
-          <dt>Trigger</dt><dd>{triggers.find(([v]) => v === item.trigger)?.[1] ?? item.trigger}</dd>
+          <dt>Trigger</dt><dd>{triggers.find(([v]) => v === item.trigger)?.[1] ?? item.trigger}{item.run_time ? ' · ' + item.run_time + ' IST' : ''}</dd>
           <dt>Steps</dt><dd>{item.steps.length ? item.steps.join(' → ') : 'Orchestrator plans'}</dd>
           <dt>Model</dt><dd>{item.model || 'Each agent’s own'}</dd>
           <dt>Next run</dt><dd>{when(item.next_run_at)}</dd>
           <dt>Last run</dt><dd>{when(item.last_run_at)}</dd>
         </dl>
         <div className="auto-actions">
-          <button type="button" disabled={pending} onClick={() => void runNow(item)}>
-            <Icon name="play" size={14} /> Run now
+          <button type="button" disabled={runningId !== null} onClick={() => void runNow(item)}>
+            <Icon name="play" size={14} /> {runningId === item.id ? 'Starting…' : 'Run now'}
           </button>
-          <button type="button" disabled={pending} onClick={() => edit(item)}>Edit</button>
-          <button type="button" disabled={pending} onClick={() => void remove(item)}>Delete</button>
+          <button type="button" disabled={saving} onClick={() => edit(item)}>Edit</button>
+          {confirmDeleteId === item.id ? <>
+            <span>Delete “{item.name}”? Past runs stay.</span>
+            <button type="button" disabled={deletingId !== null} onClick={() => void remove(item)}>
+              {deletingId === item.id ? 'Deleting…' : 'Confirm delete'}
+            </button>
+            <button type="button" disabled={deletingId !== null} onClick={() => setConfirmDeleteId(null)}>Cancel</button>
+          </> : <button type="button" disabled={deletingId !== null}
+            onClick={() => { setConfirmDeleteId(item.id); setError('') }}>Delete</button>}
         </div>
       </article>)}
     </div>

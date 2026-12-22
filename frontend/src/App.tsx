@@ -281,6 +281,7 @@ export default function App() {
   const [profile, setProfile] = useState<UserProfile | null>(null)
   const [showWizard, setShowWizard] = useState(false)
   const [showTour, setShowTour] = useState(false)
+  const tourReturnView = useRef<WorkspaceView | null>(null)
   useEffect(() => {
     let live = true
     api.profile().then(p => {
@@ -293,10 +294,16 @@ export default function App() {
   }, [])
   function finishWizard(p: UserProfile) {
     setProfile(p); setShowWizard(false)
-    if (!p.tour_completed) setShowTour(true)
+    if (!p.tour_completed) { tourReturnView.current = 'workflow'; setShowTour(true) }
+  }
+  function startTour() {
+    tourReturnView.current = view
+    setShowTour(true)
   }
   function finishTour() {
     setShowTour(false)
+    if (tourReturnView.current) setView(tourReturnView.current)
+    tourReturnView.current = null
     void api.updateProfile({ tour_completed: true })
       .then(setProfile).catch(() => {})
   }
@@ -422,7 +429,7 @@ export default function App() {
       <div className="top-actions">
         <ThemePicker theme={theme} setTheme={setTheme} />
         <ProfileMenu username={profile?.display_name || username} loggingOut={loggingOut} disabled={workflow.busy}
-          onReplayTour={() => setShowTour(true)}
+          onReplayTour={startTour}
           onOpenSetup={() => changeView('connectors')}
           onLogout={() => {
           if (view !== 'agents' || !document.querySelector('.agent-form[data-dirty="true"]') ||

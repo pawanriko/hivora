@@ -60,11 +60,11 @@ export interface AuditEntry {
 export type AutomationTrigger = 'manual' | 'hourly' | 'daily' | 'weekly'
 export interface Automation {
   id: number; name: string; goal: string; steps: string[]; model: string
-  trigger: AutomationTrigger; enabled: boolean
+  trigger: AutomationTrigger; enabled: boolean; run_time: string | null
   next_run_at: string | null; last_run_at: string | null
   created_at: string; updated_at: string
 }
-export type AutomationInput = Pick<Automation, 'name' | 'goal' | 'steps' | 'model' | 'trigger' | 'enabled'>
+export type AutomationInput = Pick<Automation, 'name' | 'goal' | 'steps' | 'model' | 'trigger' | 'enabled' | 'run_time'>
 
 export interface AutomationChatReply {
   reply: string
@@ -86,12 +86,14 @@ export type ProviderKind = 'openrouter' | 'gemini' | 'groq' | 'custom' | 'codex'
 export interface ProviderConnection {
   id: number; kind: ProviderKind; name: string; base_url: string; model: string
   enabled: boolean; has_key: boolean; key_hint: string
+  key_unreadable?: boolean; stored_only?: boolean
   created_at: string; updated_at: string
 }
 export interface ProviderConnectionInput {
   kind: ProviderKind; name?: string; base_url?: string; model?: string
   api_key?: string; enabled?: boolean
 }
+export interface ProviderTestResult extends ProviderResult { stored_only?: boolean }
 export interface Connector {
   id: number; kind: 'mcp' | 'plugin'; name: string; description: string
   transport: 'http' | 'stdio'; url: string; command: string; args: string[]

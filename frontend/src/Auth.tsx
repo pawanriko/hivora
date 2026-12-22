@@ -59,12 +59,17 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const [pending, setPending] = useState(false)
   const [logoutError, setLogoutError] = useState('')
   const [check, setCheck] = useState<{ reason: CheckReason }>({ reason: 'initial' })
-  const [splash, setSplash] = useState(true)
+  // Splash only on first load of this browser session, not every reload.
+  const [splash, setSplash] = useState(() => {
+    try { return !sessionStorage.getItem('hivora.splash.seen') } catch { return true }
+  })
   useEffect(() => {
+    if (!splash) return
+    try { sessionStorage.setItem('hivora.splash.seen', '1') } catch { /* optional */ }
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     const timer = setTimeout(() => setSplash(false), reduced ? 500 : 1900)
     return () => clearTimeout(timer)
-  }, [])
+  }, [splash])
 
   function recheck(reason: CheckReason) {
     setGate({ state: 'checking' })
