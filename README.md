@@ -227,3 +227,22 @@ Future work includes durable workers, token-level streaming, independently tampe
 - Connectors page: plugins and MCP servers. HTTP MCP servers can be tested
   live (initialize + tools/list, public addresses only). Stdio servers are
   stored as configuration only — Hivora does not run local commands.
+
+## v0.8.1 — bugfix release (22 Dec 2026)
+
+- Saved in-app keys (OpenRouter/Gemini/Groq) are now actually used by chat,
+  planning, automation runs and provider tests; server env keys are the
+  fallback. Chain order matches the UI: OpenRouter → Gemini → Groq, and a
+  provider/model choice moves that provider first. Every provider card has a
+  prominent **Test key** button; saving a key auto-tests it and shows the
+  result (model + latency, or the exact error) inline. Coding-tool and
+  custom-provider keys are labelled stored-only.
+- Automation delete works (inline confirmation), Run now no longer hijacks
+  the create form, chat has a 150s timeout + idempotency key (no duplicates
+  on retry), and daily/weekly automations support a time of day (IST) —
+  chat understands "roz subah 9 baje".
+- MCP test: pinned public IP (no DNS-rebinding/redirect SSRF),
+  notifications/initialized sent, tools/list failure is an error, sanitized
+  messages. Onboarding answers personalize planner/chat context. Optional
+  `HIVORA_KEY_ENCRYPTION_SECRET` separates key encryption from
+  `DJANGO_SECRET_KEY`; unreadable saved keys are flagged in the UI.
