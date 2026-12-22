@@ -211,6 +211,7 @@ class ConnectorTests(Phase7Base):
     def test_mcp_ping_counts_tools(self, mcp_call, _host):
         mcp_call.side_effect = [
             ({"result": {"protocolVersion": "2025-03-26"}}, "sess-1"),
+            ({}, "sess-1"),  # notifications/initialized
             ({"result": {"tools": [{"name": "a"}, {"name": "b"}]}}, "sess-1"),
         ]
         created = self.client.post(

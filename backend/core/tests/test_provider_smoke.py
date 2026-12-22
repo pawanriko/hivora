@@ -52,7 +52,7 @@ class ProviderUsageTests(SimpleTestCase):
     @patch("core.llm._open")
     def test_groq_usage_and_model_are_reported(self, open_request):
         open_request.return_value = groq({"prompt_tokens": 12, "completion_tokens": 4})
-        result = llm.chat("s", "u")
+        result = llm.chat("s", "u", "groq")
         self.assertEqual(result.model, llm.DEFAULT_GROQ_MODEL)
         self.assertEqual((result.prompt_tokens, result.completion_tokens), (12, 4))
         self.assertEqual(result.usage, ((12, 4),))
@@ -62,7 +62,7 @@ class ProviderUsageTests(SimpleTestCase):
         open_request.return_value = groq(
             {"prompt_tokens": True, "completion_tokens": -1}
         )
-        result = llm.chat("s", "u")
+        result = llm.chat("s", "u", "groq")
         self.assertEqual(result.usage, ((None, None),))
         self.assertIsNone(result.prompt_tokens)
         self.assertIsNone(result.completion_tokens)
@@ -73,7 +73,7 @@ class ProviderUsageTests(SimpleTestCase):
             groq({"prompt_tokens": 20, "completion_tokens": 6}, finish="length"),
             gemini({"promptTokenCount": 8, "candidatesTokenCount": 3}),
         ]
-        result = llm.chat("s", "u")
+        result = llm.chat("s", "u", "groq")
         self.assertEqual(result.provider, "gemini")
         self.assertEqual(result.model, llm.DEFAULT_GEMINI_MODEL)
         self.assertEqual(result.usage, ((20, 6), (8, 3)))
@@ -89,7 +89,7 @@ class ProviderUsageTests(SimpleTestCase):
             ),
         ]
         with self.assertRaises(llm.LLMError) as caught:
-            llm.chat("s", "u")
+            llm.chat("s", "u", "groq")
         self.assertEqual(caught.exception.usage, ((5, None), (9, None)))
         self.assertNotIn("test-gemini-key", str(caught.exception))
 
@@ -101,7 +101,7 @@ class ProviderUsageTests(SimpleTestCase):
             URLError("private"),
             groq({"prompt_tokens": 10, "completion_tokens": 2}),
         ]
-        result = llm.chat("s", "u")
+        result = llm.chat("s", "u", "groq")
         self.assertEqual(result.usage, ((2, 0), (None, None), (10, 2)))
         self.assertEqual(open_request.call_count, 3)
 
@@ -216,7 +216,7 @@ class SmokePermissionTests(TestCase):
         self.assertEqual(
             self.request({"provider": "groq"}, self.owner).status_code, 200
         )
-        smoke.assert_called_once_with("groq")
+        smoke.assert_called_once_with("groq", self.owner)
 
     @patch("core.smoke_views.smoke_provider")
     def test_bad_or_extra_fields_are_rejected(self, smoke):
@@ -245,7 +245,7 @@ class SmokePermissionTests(TestCase):
             ).status_code,
             200,
         )
-        smoke.assert_called_once_with("auto")
+        smoke.assert_called_once_with("auto", self.owner)
 
     @patch("core.smoke_views.smoke_provider")
     def test_busy_diagnostics_do_not_start_another_call(self, smoke):

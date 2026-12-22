@@ -73,7 +73,7 @@ class ProviderTests(unittest.TestCase):
             http_error(429),
             gemini_response(),
         ]
-        result = llm.chat("System", "User")
+        result = llm.chat("System", "User", "groq")
         self.assertEqual((result.provider, result.text), ("gemini", "Gemini answer"))
         self.assertEqual(open_request.call_count, 4)
         self.assertEqual([call.args[0] for call in sleep.call_args_list], [0.5, 1.0])
@@ -89,7 +89,7 @@ class ProviderTests(unittest.TestCase):
     @patch("core.llm._open")
     def test_transient_error_recovers_without_fallback(self, open_request, sleep):
         open_request.side_effect = [URLError("private"), groq_response()]
-        self.assertEqual(llm.chat("s", "u").provider, "groq")
+        self.assertEqual(llm.chat("s", "u", "groq").provider, "groq")
         self.assertEqual(open_request.call_count, 2)
         sleep.assert_called_once_with(0.5)
 
@@ -100,7 +100,7 @@ class ProviderTests(unittest.TestCase):
     ):
         open_request.side_effect = [http_error(401), http_error(403)]
         with self.assertRaises(llm.LLMError) as caught:
-            llm.chat("s", "u")
+            llm.chat("s", "u", "groq")
         self.assertIn("HTTP 401", str(caught.exception))
         self.assertIn("HTTP 403", str(caught.exception))
         for sensitive in ("private", "test-groq-key", "test-gemini-key"):
@@ -131,7 +131,7 @@ class ProviderTests(unittest.TestCase):
     @patch("core.llm._open")
     def test_empty_or_invalid_response_falls_back(self, open_request):
         open_request.side_effect = [response({"choices": []}), gemini_response()]
-        self.assertEqual(llm.chat("s", "u").provider, "gemini")
+        self.assertEqual(llm.chat("s", "u", "groq").provider, "gemini")
 
     @patch("core.llm._open")
     def test_oversized_output_is_rejected_without_truncation(self, open_request):
@@ -139,7 +139,7 @@ class ProviderTests(unittest.TestCase):
             groq_response("x" * (llm.MAX_OUTPUT_CHARS + 100)),
             gemini_response(),
         ]
-        self.assertEqual(llm.chat("s", "u").provider, "gemini")
+        self.assertEqual(llm.chat("s", "u", "groq").provider, "gemini")
 
     @patch.dict(os.environ, {"GROQ_API_KEY": ""})
     @patch("core.llm._open")
@@ -174,12 +174,12 @@ class ProviderTests(unittest.TestCase):
             BytesIO(b"x" * (llm.MAX_RESPONSE_BYTES + 1)),
             gemini_response(),
         ]
-        self.assertEqual(llm.chat("s", "u").provider, "gemini")
+        self.assertEqual(llm.chat("s", "u", "groq").provider, "gemini")
 
     @patch("core.llm._open")
     def test_invalid_json_falls_back(self, open_request):
         open_request.side_effect = [BytesIO(b"private invalid JSON"), gemini_response()]
-        self.assertEqual(llm.chat("s", "u").provider, "gemini")
+        self.assertEqual(llm.chat("s", "u", "groq").provider, "gemini")
 
     def test_retry_after_is_bounded(self):
         error = HTTPError(
@@ -201,7 +201,7 @@ class ProviderTests(unittest.TestCase):
         open_request.return_value = groq_response(
             "test-groq-key\x00\ud800 test-gemini-key"
         )
-        result = llm.chat("s test-gemini-key", "u test-groq-key\x00\ud800")
+        result = llm.chat("s test-gemini-key", "u test-groq-key\x00\ud800", "groq")
         self.assertEqual(result.text, "[REDACTED]\ufffd? [REDACTED]")
         body = json.loads(open_request.call_args.args[0].data)
         self.assertNotIn("test-groq-key", str(body))
@@ -212,14 +212,14 @@ class ProviderTests(unittest.TestCase):
     @patch("core.llm._open")
     def test_invalid_key_is_not_sent(self, open_request):
         open_request.return_value = gemini_response()
-        self.assertEqual(llm.chat("s", "u").provider, "gemini")
+        self.assertEqual(llm.chat("s", "u", "groq").provider, "gemini")
         self.assertEqual(open_request.call_count, 1)
 
     @patch("core.llm.time.sleep")
     @patch("core.llm._open")
     def test_incomplete_read_retries_then_recovers(self, open_request, sleep):
         open_request.side_effect = [IncompleteRead(b"private"), groq_response()]
-        self.assertEqual(llm.chat("s", "u").provider, "groq")
+        self.assertEqual(llm.chat("s", "u", "groq").provider, "groq")
         sleep.assert_called_once_with(0.5)
 
     @patch("core.llm._open")
@@ -239,7 +239,7 @@ class ProviderTests(unittest.TestCase):
                     ),
                     gemini_response(),
                 ]
-                self.assertEqual(llm.chat("s", "u").provider, "gemini")
+                self.assertEqual(llm.chat("s", "u", "groq").provider, "gemini")
 
     @patch("core.llm._open")
     def test_blocked_or_incomplete_gemini_fails_closed(self, open_request):
@@ -259,7 +259,7 @@ class ProviderTests(unittest.TestCase):
                     ),
                 ]
                 with self.assertRaisesRegex(llm.LLMError, "incomplete or blocked"):
-                    llm.chat("s", "u")
+                    llm.chat("s", "u", "groq")
 
     @patch("core.llm._open")
     def test_gemini_prompt_and_safety_blocks_fail_closed(self, open_request):
@@ -274,7 +274,7 @@ class ProviderTests(unittest.TestCase):
             with self.subTest(data=data):
                 open_request.side_effect = [http_error(401), response(data)]
                 with self.assertRaisesRegex(llm.LLMError, "incomplete or blocked"):
-                    llm.chat("s", "u")
+                    llm.chat("s", "u", "groq")
 
     @patch("core.llm._open")
     def test_groq_refusal_is_not_accepted(self, open_request):
@@ -291,11 +291,11 @@ class ProviderTests(unittest.TestCase):
             ),
             gemini_response(),
         ]
-        self.assertEqual(llm.chat("s", "u").provider, "gemini")
+        self.assertEqual(llm.chat("s", "u", "groq").provider, "gemini")
 
     @patch("core.llm._open")
     def test_oversized_outputs_fail_both_providers(self, open_request):
         text = "x" * (llm.MAX_OUTPUT_CHARS + 1)
         open_request.side_effect = [groq_response(text), gemini_response(text)]
         with self.assertRaisesRegex(llm.LLMError, "response exceeds output limit"):
-            llm.chat("s", "u")
+            llm.chat("s", "u", "groq")
