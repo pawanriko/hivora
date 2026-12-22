@@ -78,6 +78,13 @@ class Automation(models.Model):
         max_length=10, choices=Trigger, default=Trigger.MANUAL
     )
     enabled = models.BooleanField(default=True)
+    # Time of day (Asia/Kolkata) for daily/weekly triggers; null = interval
+    # from creation/last run, as before.
+    run_time = models.TimeField(null=True, blank=True)
+    # Chat-create idempotency: a retried request returns the same automation.
+    idempotency_key = models.CharField(
+        max_length=64, unique=True, null=True, blank=True, editable=False
+    )
     next_run_at = models.DateTimeField(null=True, blank=True)
     last_run_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)

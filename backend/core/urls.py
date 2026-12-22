@@ -12,6 +12,7 @@ from .onboarding_views import (
     ProfileView,
     ProviderConnectionDetail,
     ProviderConnectionList,
+    ProviderConnectionTest,
 )
 from .smoke_views import ProviderSmokeView
 
@@ -21,6 +22,7 @@ urlpatterns = [
     path("profile/", ProfileView.as_view(), name="profile"),
     path("provider-connections/", ProviderConnectionList.as_view(), name="provider-connection-list"),
     path("provider-connections/<int:pk>/", ProviderConnectionDetail.as_view(), name="provider-connection-detail"),
+    path("provider-connections/<int:pk>/test/", ProviderConnectionTest.as_view(), name="provider-connection-test"),
     path("connectors/", ConnectorList.as_view(), name="connector-list"),
     path("connectors/<int:pk>/", ConnectorDetail.as_view(), name="connector-detail"),
     path("connectors/<int:pk>/test/", ConnectorTest.as_view(), name="connector-test"),

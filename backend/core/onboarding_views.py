@@ -18,7 +18,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import Connector, ProviderConnection, UserProfile
-from .secrets_box import decrypt_secret, encrypt_secret, masked
+from .secrets_box import decrypt_secret, encrypt_secret, key_unreadable, masked
+from .smoke import smoke_provider
 
 PREDEFINED_KINDS = [k for k in ProviderConnection.Kind.values if k != "custom"]
 MAX_ANSWER_KEYS = 20
@@ -102,6 +103,8 @@ def connection_payload(conn):
         "enabled": conn.enabled,
         "has_key": bool(key),
         "key_hint": masked(key),
+        "key_unreadable": key_unreadable(conn.api_key_encrypted),
+        "stored_only": conn.kind not in ("openrouter", "gemini", "groq"),
         "created_at": conn.created_at.isoformat(),
         "updated_at": conn.updated_at.isoformat(),
     }
@@ -139,7 +142,12 @@ def _validate_connection(data, partial=False):
     if "api_key" in data:
         if not _clean_str(data["api_key"], 1000):
             return None, _bad("api_key is invalid.")
-        cleaned["api_key"] = data["api_key"].strip()
+        api_key = data["api_key"].strip()
+        if api_key and any(not 33 <= ord(ch) <= 126 for ch in api_key):
+            return None, _bad(
+                "API key me spaces ya invalid characters hain — pura key ek line me paste karo."
+            )
+        cleaned["api_key"] = api_key
     if "enabled" in data:
         if not isinstance(data["enabled"], bool):
             return None, _bad("enabled must be true or false.")
@@ -192,7 +200,9 @@ class ProviderConnectionDetail(APIView):
         cleaned, error = _validate_connection(request.data, partial=True)
         if error:
             return error
-        cleaned.pop("kind", None)  # kind is fixed after creation
+        if "kind" in cleaned and cleaned["kind"] != conn.kind:
+            return _bad("kind cannot be changed after creation; delete and re-add instead.")
+        cleaned.pop("kind", None)
         api_key = cleaned.pop("api_key", None)
         for field, value in cleaned.items():
             setattr(conn, field, value)
@@ -204,6 +214,42 @@ class ProviderConnectionDetail(APIView):
     def delete(self, request, pk):
         self._get(request, pk).delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class ProviderConnectionTest(APIView):
+    """Test one saved connection with its own key (free providers only)."""
+
+    def post(self, request, pk):
+        conn = get_object_or_404(ProviderConnection, pk=pk, user=request.user)
+        if conn.kind not in ("openrouter", "gemini", "groq"):
+            return Response({
+                "ok": False, "provider": conn.kind, "model": conn.model or None,
+                "latency_ms": None, "prompt_tokens": None, "completion_tokens": None,
+                "stored_only": True,
+                "error": {
+                    "code": "stored_only",
+                    "message": "Stored only — Hivora is key ko test ya use nahi karta. "
+                               "Free providers (OpenRouter/Gemini/Groq) test ho sakte hain.",
+                    "http_status": None,
+                },
+            })
+        if key_unreadable(conn.api_key_encrypted):
+            return Response({
+                "ok": False, "provider": conn.kind, "model": conn.model or None,
+                "latency_ms": None, "prompt_tokens": None, "completion_tokens": None,
+                "stored_only": False,
+                "error": {
+                    "code": "key_unreadable",
+                    "message": "Saved key padhi nahi ja rahi (server secret badal gaya hoga). "
+                               "Key dobara paste karke save karo.",
+                    "http_status": None,
+                },
+            })
+        key = decrypt_secret(conn.api_key_encrypted)
+        credential = {"key": key, "model": conn.model or ""} if key else None
+        result = smoke_provider(conn.kind, request.user, credential=credential)
+        result["stored_only"] = False
+        return Response(result)
 
 
 def connector_payload(conn):
@@ -331,54 +377,123 @@ class ConnectorDetail(APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
-def _public_host(url):
-    """Refuse to ping loopback/private addresses (SSRF guard)."""
+def _resolve_public(url):
+    """Resolve host; return first IP only if EVERY address is public.
+
+    The returned IP is pinned for the actual connection, so a DNS answer
+    that changes between check and connect (rebinding) cannot redirect
+    the request to a private target.
+    """
     host = urlsplit(url).hostname
     if not host:
-        return False
+        return None
     try:
         infos = socket.getaddrinfo(host, None)
     except socket.gaierror:
-        return False
+        return None
+    ips = []
     for info in infos:
         try:
             addr = ipaddress.ip_address(info[4][0])
         except ValueError:
-            return False
-        if addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_reserved:
-            return False
-    return True
+            return None
+        if (
+            addr.is_private or addr.is_loopback or addr.is_link_local
+            or addr.is_reserved or addr.is_multicast or addr.is_unspecified
+        ):
+            return None
+        ips.append(info[4][0])
+    return ips[0] if ips else None
 
 
-def _mcp_call(url, method, params=None, session_id=None):
-    payload = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}
+def _public_host(url):
+    return _resolve_public(url) is not None
+
+
+class _McpError(Exception):
+    """Sanitized MCP failure; message is safe to show the user."""
+
+
+def _mcp_call(url, method, params=None, session_id=None, notification=False):
+    """One MCP JSON-RPC POST to the pinned public IP. No redirects."""
+    import http.client
+    import ssl
+
+    parts = urlsplit(url)
+    ip = _resolve_public(url)
+    if ip is None:
+        raise _McpError("URL does not resolve to a public address.")
+    payload = {"jsonrpc": "2.0", "method": method, "params": params or {}}
+    if not notification:
+        payload["id"] = 1
     headers = {
         "Content-Type": "application/json",
         "Accept": "application/json, text/event-stream",
+        "Host": parts.netloc,
     }
     if session_id:
         headers["Mcp-Session-Id"] = session_id
-    request = urllib.request.Request(
-        url, data=json.dumps(payload).encode(), headers=headers, method="POST"
-    )
-    with urllib.request.urlopen(request, timeout=6) as response:
-        body = response.read(200_000).decode("utf-8", "replace")
-        new_session = response.headers.get("Mcp-Session-Id") or session_id
+    path = parts.path or "/"
+    if parts.query:
+        path += "?" + parts.query
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+    try:
+        if parts.scheme == "https":
+            context = ssl.create_default_context()
+            raw = socket.create_connection((ip, port), timeout=6)
+            sock = context.wrap_socket(raw, server_hostname=parts.hostname)
+            conn = http.client.HTTPSConnection(parts.hostname, port, timeout=6)
+            conn.sock = sock
+        else:
+            conn = http.client.HTTPConnection(ip, port, timeout=6)
+        conn.request("POST", path, body=json.dumps(payload).encode(), headers=headers)
+        response = conn.getresponse()
+        body = response.read(200_001).decode("utf-8", "replace")
+        new_session = response.getheader("Mcp-Session-Id") or session_id
+        status_code = response.status
+        conn.close()
+    except (TimeoutError, socket.timeout):
+        raise _McpError("MCP server did not respond in time (timeout).") from None
+    except (OSError, http.client.HTTPException):
+        raise _McpError("Could not reach the MCP server (network error).") from None
+    if 300 <= status_code < 400:
+        raise _McpError(f"MCP server redirected (HTTP {status_code}); redirects are not followed.")
+    if notification:
+        if status_code >= 400:
+            raise _McpError(f"MCP server rejected the request (HTTP {status_code}).")
+        return {}, new_session
+    if status_code >= 400:
+        raise _McpError(f"MCP server returned HTTP {status_code}.")
+    if len(body) > 200_000:
+        raise _McpError("MCP response was too large.")
     # Streamable HTTP may answer as SSE: take the last data: line.
     if body.lstrip().startswith(("event:", "data:")):
         data_lines = [
             line[5:].strip() for line in body.splitlines() if line.startswith("data:")
         ]
         body = data_lines[-1] if data_lines else "{}"
-    return json.loads(body), new_session
+    try:
+        return json.loads(body), new_session
+    except ValueError:
+        raise _McpError("MCP server returned an invalid response.") from None
 
 
 class ConnectorTest(APIView):
-    """Real MCP check for HTTP servers: initialize, then tools/list."""
+    """Real MCP check for HTTP servers: initialize, initialized, tools/list."""
 
     def post(self, request, pk):
         conn = get_object_or_404(Connector, pk=pk, user=request.user)
         conn.last_checked_at = timezone.now()
+        if not conn.enabled:
+            conn.status = Connector.Status.ERROR
+            conn.last_error = "Connector disabled hai — pehle Enable karo, phir test karo."
+            conn.save()
+            return Response(connector_payload(conn))
+        if conn.kind == Connector.Kind.PLUGIN:
+            conn.status = Connector.Status.STORED
+            conn.last_error = "Plugins configuration only hain; Hivora inhe run nahi karta."
+            conn.save()
+            return Response(connector_payload(conn))
         if conn.transport == Connector.Transport.STDIO:
             conn.status = Connector.Status.STORED
             conn.last_error = "Stdio servers are stored only; Hivora does not run local commands."
@@ -396,25 +511,27 @@ class ConnectorTest(APIView):
                 {
                     "protocolVersion": "2025-03-26",
                     "capabilities": {},
-                    "clientInfo": {"name": "Hivora", "version": "0.8.0"},
+                    "clientInfo": {"name": "Hivora", "version": "0.8.1"},
                 },
             )
-            if "error" in init:
-                raise ValueError(str(init["error"].get("message", "initialize failed"))[:200])
-            tools_count = None
-            try:
-                tools, _ = _mcp_call(conn.url, "tools/list", {}, session_id)
-                listed = tools.get("result", {}).get("tools")
-                if isinstance(listed, list):
-                    tools_count = len(listed)
-            except Exception:
-                tools_count = None
+            if not isinstance(init, dict) or "error" in init or "result" not in init:
+                raise _McpError("MCP initialize failed — server ne valid jawab nahi diya.")
+            _mcp_call(conn.url, "notifications/initialized", {}, session_id,
+                      notification=True)
+            tools, _ = _mcp_call(conn.url, "tools/list", {}, session_id)
+            listed = tools.get("result", {}).get("tools") if isinstance(tools, dict) else None
+            if not isinstance(listed, list):
+                raise _McpError("MCP tools/list failed — server reachable hai par tools nahi mile.")
             conn.status = Connector.Status.OK
-            conn.tools_count = tools_count
+            conn.tools_count = len(listed)
             conn.last_error = ""
-        except Exception as exc:  # network, HTTP, JSON — report, never crash
+        except _McpError as exc:
             conn.status = Connector.Status.ERROR
             conn.tools_count = None
-            conn.last_error = (str(exc) or exc.__class__.__name__)[:300]
+            conn.last_error = str(exc)[:300]
+        except Exception:
+            conn.status = Connector.Status.ERROR
+            conn.tools_count = None
+            conn.last_error = "MCP test failed unexpectedly."
         conn.save()
         return Response(connector_payload(conn))

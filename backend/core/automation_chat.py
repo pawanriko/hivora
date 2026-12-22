@@ -13,7 +13,7 @@ import json
 import os
 import re
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.response import Response
@@ -23,6 +23,7 @@ from . import llm
 from .audit import record_automation
 from .llm import clean_text
 from .models import Agent, Automation
+from .provider_keys import any_provider_configured, profile_context, saved_credentials
 from .queue import next_run_time
 from .serializers import _CREDENTIAL, AutomationSerializer
 
@@ -46,8 +47,8 @@ _PAID_MODEL = re.compile(
 _PROVIDERS = ("groq", "gemini", "openrouter")
 
 
-def _provider_configured():
-    return any(os.getenv(key, "").strip() for key in _PROVIDER_KEYS)
+def _provider_configured(user=None):
+    return any_provider_configured(user)
 
 
 def _agents():
@@ -84,6 +85,40 @@ def _detect_trigger(text):
         if re.search(r"\b(?:" + pattern + r")\b", low)
     ]
     return hits
+
+
+_TIME_RE = re.compile(
+    r"\b(?:(subah|dopahar|shaam|sham|raat|morning|afternoon|evening|night)\s+)?"
+    r"(\d{1,2})(?::(\d{2}))?\s*(am|pm|baje|bajey)?"
+    r"(?:\s+(subah|dopahar|shaam|sham|raat|morning|afternoon|evening|night))?\b",
+    re.IGNORECASE,
+)
+
+
+def _extract_run_time(text):
+    """'roz subah 9 baje' / '9 am' / 'raat 10:30 baje' -> '09:00' / '22:30'."""
+    for match in _TIME_RE.finditer(text):
+        before, hour_s, minute_s, suffix, after = match.groups()
+        context = (before or after or "").lower()
+        suffix = (suffix or "").lower()
+        if not (context or suffix or minute_s):
+            continue  # a bare number is not a time
+        hour, minute = int(hour_s), int(minute_s or 0)
+        if minute > 59 or hour > 23:
+            continue
+        if suffix == "pm" or context in ("dopahar", "afternoon", "shaam", "sham",
+                                         "evening", "raat", "night"):
+            if hour < 12:
+                hour += 12
+        elif suffix == "am" or context in ("subah", "morning"):
+            if hour == 12:
+                hour = 0
+        elif hour > 12 and not minute_s and suffix not in ("baje", "bajey"):
+            continue
+        if hour > 23:
+            continue
+        return f"{hour:02d}:{minute:02d}"
+    return None
 
 
 def _clean_name(value):
@@ -161,6 +196,13 @@ def _local_spec(message, automation, agents):
         if trigger:
             fields["trigger"] = trigger
             changes.append(f"trigger: {trigger}")
+        run_time = _extract_run_time(message)
+        if run_time:
+            fields["run_time"] = run_time
+            changes.append(f"time: {run_time} IST")
+            if not trigger and automation.trigger in ("manual", "hourly"):
+                fields["trigger"] = "daily"
+                changes.append("trigger: daily")
         goal = _extract_goal_change(message)
         if goal:
             fields["goal"] = goal
@@ -216,12 +258,14 @@ def _local_spec(message, automation, agents):
     )
     if goal_match and len(goal_match.group(1).split()) >= 2:
         goal = goal_match.group(1).strip()
+    run_time = _extract_run_time(message)
     fields = {
         "name": name or _derive_name(goal),
         "goal": goal[:4000],
         "steps": mentioned,
         "model": provider or "",
-        "trigger": trigger or "manual",
+        "trigger": trigger or ("daily" if run_time else "manual"),
+        "run_time": run_time,
         "enabled": not bool(
             re.search(r"\b(disabled|band\s+rakho|band\s+rakhna|off\s+rakho)\b", low)
         ),
@@ -234,22 +278,25 @@ def _local_spec(message, automation, agents):
     ]
     if provider:
         changes.append(f"model: {provider}")
+    if run_time:
+        changes.append(f"time: {run_time} IST")
     return "create", fields, changes
 
 
 _SYSTEM = """You turn one owner instruction into an automation spec for Hivora.
 Reply with ONLY a JSON object, no markdown, with keys:
-{"action":"create"|"update"|"clarify","reply":"short friendly reply in the user's language (English/Hinglish)","name":str|null,"goal":str|null,"steps":[agent slugs]|null,"trigger":"manual"|"hourly"|"daily"|"weekly"|null,"model":str|null,"enabled":bool|null,"changes":[short strings]}
+{"action":"create"|"update"|"clarify","reply":"short friendly reply in the user's language (English/Hinglish)","name":str|null,"goal":str|null,"steps":[agent slugs]|null,"trigger":"manual"|"hourly"|"daily"|"weekly"|null,"model":str|null,"enabled":bool|null,"run_time":"HH:MM"|null,"changes":[short strings]}
 Rules:
 - If an existing automation is given, action is "update" and only include fields that change; steps, when present, is the full new ordered list.
 - If no existing automation is given, action is "create" and name, goal, trigger, enabled must be set (steps may be [] to let the Orchestrator plan).
 - steps may only contain slugs from the provided agent list, never "orchestrator", each at most once, max 7.
 - model must be "", "groq", "gemini", "openrouter", or an allowlisted free model ID. Never a paid model.
+- run_time is the Asia/Kolkata time of day for daily/weekly triggers ("roz subah 9 baje" -> trigger daily, run_time "09:00"; "raat 10 baje" -> "22:00"), else null.
 - If the instruction is unclear or missing the actual work, action is "clarify", reply asks one clear question, and all other fields are null.
 - Never invent credentials, API keys or external actions. The goal is text the agents will work on."""
 
 
-def _provider_spec(message, automation, agents):
+def _provider_spec(message, automation, agents, user=None):
     context = {
         "instruction": message,
         "agents": [{"slug": a.slug, "name": a.name} for a in agents],
@@ -262,12 +309,17 @@ def _provider_spec(message, automation, agents):
                 "model": automation.model,
                 "trigger": automation.trigger,
                 "enabled": automation.enabled,
+                "run_time": automation.run_time.strftime("%H:%M") if automation.run_time else None,
             }
             if automation is not None
             else None
         ),
     }
-    result = llm.chat(_SYSTEM, json.dumps(context))
+    system = _SYSTEM
+    profile = profile_context(user)
+    if profile:
+        system += "\n" + profile
+    result = llm.chat(system, json.dumps(context), credentials=saved_credentials(user))
     text = result.text.strip()
     if text.startswith("```"):
         text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text)
@@ -275,7 +327,7 @@ def _provider_spec(message, automation, agents):
     if not isinstance(spec, dict):
         raise ValueError("provider spec is not an object")
     allowed = {"action", "reply", "name", "goal", "steps", "trigger", "model",
-               "enabled", "changes"}
+               "enabled", "changes", "run_time"}
     if set(spec) - allowed:
         raise ValueError("provider spec has unexpected keys")
     action = spec.get("action")
@@ -286,7 +338,7 @@ def _provider_spec(message, automation, agents):
     if automation is not None and action == "create":
         action = "update"
     fields = {}
-    for key in ("name", "goal", "model", "trigger"):
+    for key in ("name", "goal", "model", "trigger", "run_time"):
         value = spec.get(key)
         if value is not None:
             if not isinstance(value, str):
@@ -342,7 +394,7 @@ class AutomationChat(APIView):
 
     def post(self, request):
         data = request.data
-        if not isinstance(data, dict) or set(data) - {"message", "automation_id"}:
+        if not isinstance(data, dict) or set(data) - {"message", "automation_id", "idempotency_key"}:
             return Response(
                 {"detail": "Send {message, automation_id?} as JSON."},
                 status=status.HTTP_400_BAD_REQUEST,
@@ -370,6 +422,28 @@ class AutomationChat(APIView):
                 {"detail": "Paid model allowed nahi hai. Groq, Gemini ya OpenRouter (free) use karo."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        idempotency_key = data.get("idempotency_key")
+        if idempotency_key is not None and (
+            not isinstance(idempotency_key, str)
+            or not 8 <= len(idempotency_key) <= 64
+            or not re.fullmatch(r"[A-Za-z0-9_-]+", idempotency_key)
+        ):
+            return Response(
+                {"detail": "idempotency_key invalid hai."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if idempotency_key and data.get("automation_id") is None:
+            existing = Automation.objects.filter(
+                idempotency_key=idempotency_key
+            ).first()
+            if existing is not None:
+                return Response({
+                    "reply": f"Automation pehle hi ban chuka hai: '{existing.name}'. Duplicate nahi banaya.",
+                    "mode": "local-parser", "provider": None, "model": None,
+                    "action": "created",
+                    "automation": AutomationSerializer(existing).data,
+                    "changes": [],
+                })
         automation = None
         automation_id = data.get("automation_id")
         if automation_id is not None:
@@ -382,10 +456,10 @@ class AutomationChat(APIView):
 
         agents = _agents()
         mode, provider, model, note = "local-parser", None, None, ""
-        if _provider_configured():
+        if _provider_configured(request.user):
             try:
                 action, fields, changes, reply, result = _provider_spec(
-                    message, automation, agents
+                    message, automation, agents, request.user
                 )
                 mode, provider, model = "provider", result.provider, result.model
             except (llm.LLMError, ValueError, TypeError):
@@ -425,13 +499,24 @@ class AutomationChat(APIView):
                 {"detail": detail, "mode": mode, "action": "rejected"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        with transaction.atomic():
-            saved = serializer.save()
-            saved.next_run_at = next_run_time(saved)
-            saved.save(update_fields=["next_run_at"])
-            record_automation(
-                saved, action="created" if action == "create" else "edited"
-            )
+        try:
+            with transaction.atomic():
+                saved = serializer.save()
+                if action == "create" and idempotency_key:
+                    saved.idempotency_key = idempotency_key
+                    saved.save(update_fields=["idempotency_key"])
+                saved.next_run_at = next_run_time(saved)
+                saved.save(update_fields=["next_run_at"])
+                record_automation(
+                    saved, action="created" if action == "create" else "edited"
+                )
+        except IntegrityError:
+            existing = Automation.objects.filter(
+                idempotency_key=idempotency_key
+            ).first()
+            if existing is None:
+                raise
+            saved = existing
         if not changes:
             changes = [f"{key}: {value}" for key, value in fields.items()]
         if not reply:

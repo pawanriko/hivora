@@ -5,7 +5,8 @@ import threading
 import time
 import uuid
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone as dt_timezone
+from zoneinfo import ZoneInfo
 
 from django.db import (
     IntegrityError,
@@ -48,11 +49,26 @@ TRIGGER_INTERVALS = {
 }
 
 
+SCHEDULE_TZ = ZoneInfo("Asia/Kolkata")
+
+
 def next_run_time(automation, *, from_time=None):
     interval = TRIGGER_INTERVALS.get(automation.trigger)
     if interval is None or not automation.enabled:
         return None
-    return (from_time or timezone.now()) + interval
+    now = from_time or timezone.now()
+    run_time = getattr(automation, "run_time", None)
+    if run_time is not None and automation.trigger in (
+        Automation.Trigger.DAILY, Automation.Trigger.WEEKLY
+    ):
+        local_now = now.astimezone(SCHEDULE_TZ)
+        candidate = datetime.combine(local_now.date(), run_time, tzinfo=SCHEDULE_TZ)
+        if candidate <= local_now:
+            candidate += timedelta(
+                days=1 if automation.trigger == Automation.Trigger.DAILY else 7
+            )
+        return candidate.astimezone(dt_timezone.utc)
+    return now + interval
 
 
 def enqueue_run(goal, *, automation=None):

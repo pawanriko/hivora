@@ -178,6 +178,10 @@ class RunDetailSerializer(RunSummarySerializer):
 
 
 class AutomationSerializer(serializers.ModelSerializer):
+    run_time = serializers.TimeField(
+        format="%H:%M", input_formats=["%H:%M", "%H:%M:%S"], required=False,
+        allow_null=True,
+    )
     steps = serializers.ListField(
         child=serializers.CharField(max_length=50), max_length=7, required=False
     )
@@ -185,7 +189,7 @@ class AutomationSerializer(serializers.ModelSerializer):
     class Meta:
         model = Automation
         fields = (
-            "id", "name", "goal", "steps", "model", "trigger", "enabled",
+            "id", "name", "goal", "steps", "model", "trigger", "enabled", "run_time",
             "next_run_at", "last_run_at", "created_at", "updated_at",
         )
         read_only_fields = ("id", "next_run_at", "last_run_at", "created_at", "updated_at")
@@ -193,7 +197,7 @@ class AutomationSerializer(serializers.ModelSerializer):
     def to_internal_value(self, data):
         if not isinstance(data, dict) or not data:
             raise serializers.ValidationError({"detail": "Send a nonempty JSON object."})
-        if set(data) - {"name", "goal", "steps", "model", "trigger", "enabled"}:
+        if set(data) - {"name", "goal", "steps", "model", "trigger", "enabled", "run_time"}:
             raise serializers.ValidationError({"detail": "Unexpected automation field."})
         return super().to_internal_value(data)
 
