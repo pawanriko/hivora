@@ -1,5 +1,6 @@
 """Explicit event writers. Never pass request bodies, prompts, outputs or errors."""
 
+from django.db.models import Q
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import never_cache
 from rest_framework import serializers
@@ -7,16 +8,20 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import AuditEntry, Run
+from .permissions import is_owner
 
 Event = AuditEntry.Event
 
 
 def record_login(user):
-    AuditEntry.objects.create(event=Event.LOGIN, details={"user_id": user.pk})
-
-
-def record_agent(agent, *, created):
     AuditEntry.objects.create(
+        user=user, event=Event.LOGIN, details={"user_id": user.pk}
+    )
+
+
+def record_agent(agent, *, created, user=None):
+    AuditEntry.objects.create(
+        user=user,
         event=Event.AGENT_CREATED if created else Event.AGENT_EDITED,
         details={"agent_id": agent.pk, "slug": agent.slug},
     )
@@ -32,11 +37,14 @@ def record_automation(automation, *, action, run=None):
     details = {"automation_id": automation.pk, "name": automation.name[:120]}
     if run is not None:
         details["run_id"] = run.pk
-    AuditEntry.objects.create(event=event, details=details)
+    AuditEntry.objects.create(
+        user=getattr(automation, "user", None), event=event, details=details
+    )
 
 
 def record_decision(item):
     AuditEntry.objects.create(
+        user=item.run.user,
         event=Event.APPROVAL_DECIDED,
         details={"approval_id": item.pk, "run_id": item.run_id, "status": item.status},
     )
@@ -44,13 +52,17 @@ def record_decision(item):
 
 def record_run_created(run):
     AuditEntry.objects.create(
-        event=Event.RUN_CREATED, details={"run_id": run.pk, "status": Run.Status.QUEUED}
+        user=run.user,
+        event=Event.RUN_CREATED,
+        details={"run_id": run.pk, "status": Run.Status.QUEUED},
     )
 
 
 def record_run_finished(run):
     AuditEntry.objects.create(
-        event=Event.RUN_FINISHED, details={"run_id": run.pk, "status": run.status}
+        user=run.user,
+        event=Event.RUN_FINISHED,
+        details={"run_id": run.pk, "status": run.status},
     )
 
 
@@ -73,5 +85,9 @@ class AuditList(APIView):
         page.is_valid(raise_exception=True)
         start = page.validated_data["offset"]
         stop = start + page.validated_data["limit"]
-        entries = AuditEntry.objects.all()[start:stop]
+        scope = Q(user=request.user)
+        if is_owner(request.user):
+            # Pre-multi-user entries have no user; only the owner sees them.
+            scope |= Q(user__isnull=True)
+        entries = AuditEntry.objects.filter(scope)[start:stop]
         return Response(_Entry(entries, many=True).data)

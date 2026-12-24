@@ -1,6 +1,6 @@
 
 from django.db import DatabaseError, connection, transaction
-from django.db.models import Prefetch
+from django.db.models import Prefetch, Q
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, serializers, status
 from rest_framework.permissions import AllowAny
@@ -10,6 +10,7 @@ from rest_framework.views import APIView
 from . import __version__
 from .audit import record_agent, record_automation, record_decision
 from .models import Agent, ApprovalItem, Automation, Run, Task
+from .permissions import IsOwner, is_owner
 from .provider_keys import owner_user, provider_configured
 from .queue import (
     AgentsUnavailable,
@@ -68,15 +69,18 @@ class AgentDetail(generics.RetrieveAPIView):
 
 
 class ManageAgents(generics.ListCreateAPIView):
+    # Shared agent catalog: everyone reads, only the owner manages.
+    permission_classes = (IsOwner,)
     queryset = Agent.objects.all()
     serializer_class = ManagedAgentSerializer
 
     @transaction.atomic
     def perform_create(self, serializer):
-        record_agent(serializer.save(), created=True)
+        record_agent(serializer.save(), created=True, user=self.request.user)
 
 
 class ManageAgent(generics.UpdateAPIView):
+    permission_classes = (IsOwner,)
     queryset = Agent.objects.all()
     lookup_field = "slug"
     serializer_class = ManagedAgentSerializer
@@ -84,11 +88,22 @@ class ManageAgent(generics.UpdateAPIView):
 
     @transaction.atomic
     def perform_update(self, serializer):
-        record_agent(serializer.save(), created=False)
+        record_agent(serializer.save(), created=False, user=self.request.user)
 
 
-def detailed_runs():
-    return Run.objects.prefetch_related(
+def user_scope(user):
+    """Own rows; the owner also sees pre-multi-user rows (user is null)."""
+    scope = Q(user=user)
+    if is_owner(user):
+        scope |= Q(user__isnull=True)
+    return scope
+
+
+def detailed_runs(user=None):
+    runs = Run.objects.all()
+    if user is not None:
+        runs = runs.filter(user_scope(user))
+    return runs.prefetch_related(
         Prefetch("tasks", queryset=Task.objects.select_related("agent")),
         "approvals",
     )
@@ -96,7 +111,9 @@ def detailed_runs():
 
 class RunDetail(generics.RetrieveDestroyAPIView):
     serializer_class = RunDetailSerializer
-    queryset = detailed_runs()
+
+    def get_queryset(self):
+        return detailed_runs(self.request.user)
 
     def retrieve(self, request, *args, **kwargs):
         response = super().retrieve(request, *args, **kwargs)
@@ -106,7 +123,10 @@ class RunDetail(generics.RetrieveDestroyAPIView):
 
     @transaction.atomic
     def destroy(self, request, *args, **kwargs):
-        run = get_object_or_404(Run.objects.select_for_update(), pk=kwargs["pk"])
+        run = get_object_or_404(
+            Run.objects.select_for_update().filter(user_scope(request.user)),
+            pk=kwargs["pk"],
+        )
         self.check_object_permissions(request, run)
         if run.status not in (Run.Status.DONE, Run.Status.FAILED):
             return Response(
@@ -126,11 +146,11 @@ class RunPage(serializers.Serializer):
     )
 
 
-def queue_response(goal):
+def queue_response(goal, user=None, automation=None):
     try:
         # Capture the queued snapshot before the worker starts on commit.
         with transaction.atomic():
-            run = enqueue_run(goal)
+            run = enqueue_run(goal, automation=automation, user=user)
             result = detailed_runs().get(pk=run.pk)
             data = RunDetailSerializer(result).data
     except UnsafeGoal as exc:
@@ -148,7 +168,7 @@ class RunList(APIView):
         params.is_valid(raise_exception=True)
         start = params.validated_data["offset"]
         end = start + params.validated_data["limit"]
-        runs = Run.objects.defer("final_result")
+        runs = Run.objects.filter(user_scope(request.user)).defer("final_result")
         if search := params.validated_data["search"]:
             runs = runs.filter(goal__icontains=search)
         if state := params.validated_data["status"]:
@@ -159,7 +179,7 @@ class RunList(APIView):
     def post(self, request):
         payload = RunInputSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        return queue_response(payload.validated_data["goal"])
+        return queue_response(payload.validated_data["goal"], user=request.user)
 
 
 class Rerun(APIView):
@@ -169,10 +189,12 @@ class Rerun(APIView):
                 {"detail": "Send an empty body or {} to reuse the original goal."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        original = get_object_or_404(Run.objects.only("goal"), pk=pk)
+        original = get_object_or_404(
+            Run.objects.only("goal").filter(user_scope(request.user)), pk=pk
+        )
         self.check_object_permissions(request, original)
         # The fresh run cannot inherit task outputs, approvals, or worker ownership.
-        return queue_response(original.goal)
+        return queue_response(original.goal, user=request.user)
 
 
 class DecideApproval(APIView):
@@ -188,9 +210,16 @@ class DecideApproval(APIView):
         # Only a pending row can change. Concurrent decisions compete in a
         # single SQL UPDATE, including on SQLite where row locks are absent.
         changed = ApprovalItem.objects.filter(
-            pk=pk, status=ApprovalItem.Status.PENDING
+            pk=pk,
+            status=ApprovalItem.Status.PENDING,
+            run__in=Run.objects.filter(user_scope(request.user)),
         ).update(status=decision)
-        item = get_object_or_404(ApprovalItem, pk=pk)
+        item = get_object_or_404(
+            ApprovalItem.objects.filter(
+                run__in=Run.objects.filter(user_scope(request.user))
+            ),
+            pk=pk,
+        )
         if changed:
             record_decision(item)
         if item.status != decision:
@@ -202,8 +231,10 @@ class DecideApproval(APIView):
 
 
 class AutomationList(generics.ListCreateAPIView):
-    queryset = Automation.objects.all()
     serializer_class = AutomationSerializer
+
+    def get_queryset(self):
+        return Automation.objects.filter(user_scope(self.request.user))
 
     def get(self, request, *args, **kwargs):
         # Opportunistic schedule check; free hosting sleeps between visits.
@@ -212,15 +243,17 @@ class AutomationList(generics.ListCreateAPIView):
 
     @transaction.atomic
     def perform_create(self, serializer):
-        automation = serializer.save()
+        automation = serializer.save(user=self.request.user)
         automation.next_run_at = next_run_time(automation)
         automation.save(update_fields=["next_run_at"])
         record_automation(automation, action="created")
 
 
 class AutomationDetail(generics.RetrieveUpdateDestroyAPIView):
-    queryset = Automation.objects.all()
     serializer_class = AutomationSerializer
+
+    def get_queryset(self):
+        return Automation.objects.filter(user_scope(self.request.user))
     http_method_names = ["get", "patch", "delete", "options"]
 
     @transaction.atomic
@@ -243,10 +276,14 @@ class AutomationRun(APIView):
                 {"detail": "Send an empty body or {} to run this automation."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        automation = get_object_or_404(Automation, pk=pk)
+        automation = get_object_or_404(
+            Automation.objects.filter(user_scope(request.user)), pk=pk
+        )
         try:
             with transaction.atomic():
-                run = enqueue_run(automation.goal, automation=automation)
+                run = enqueue_run(
+                    automation.goal, automation=automation, user=request.user
+                )
                 record_automation(automation, action="run", run=run)
                 data = RunDetailSerializer(detailed_runs().get(pk=run.pk)).data
         except UnsafeGoal as exc:

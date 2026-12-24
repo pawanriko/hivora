@@ -138,12 +138,11 @@ class SessionTests(APITestCase):
         self.assertEqual(result.status_code, 200)
         self.assertEqual(result.json()["status"], "rejected")
 
-    def test_wrong_password_unknown_name_and_other_superuser_get_same_response(self):
+    def test_wrong_password_and_unknown_name_get_same_response(self):
         errors = []
         for payload in (
             dict(self.credentials, password=secrets.token_urlsafe()),
             dict(self.credentials, username="unknown"),
-            dict(self.credentials, username=self.other.username),
         ):
             result = self.client.post(
                 LOGIN, payload, format="json", HTTP_X_CSRFTOKEN=self.token
@@ -152,17 +151,24 @@ class SessionTests(APITestCase):
             self.assertNotIn(self.password, result.content.decode())
             errors.append(result.content)
         self.assertEqual(len(set(errors)), 1)
-        self.assertFalse(
+        # Other active accounts are regular users now (public signup).
+        self.assertTrue(
             self.client.login(username=self.other.username, password=self.password)
         )
-        self.assertFalse(self.client.get(SESSION).json()["authenticated"])
+        session = self.client.get(SESSION).json()
+        self.assertTrue(session["authenticated"])
+        self.assertFalse(session["is_owner"])
 
     def test_revoke_staff_access_for_an_already_logged_in_owner(self):
         self.login()
         self.owner.is_staff = False
         self.owner.save(update_fields=["is_staff"])
-        self.assertEqual(self.client.get("/api/agents/").status_code, 403)
-        self.assertFalse(self.client.get(SESSION).json()["authenticated"])
+        # Losing staff loses owner rights, not the account itself.
+        self.assertEqual(self.client.get("/api/agents/").status_code, 200)
+        self.assertEqual(self.client.get("/api/agents/manage/").status_code, 403)
+        session = self.client.get(SESSION).json()
+        self.assertTrue(session["authenticated"])
+        self.assertFalse(session["is_owner"])
 
     def test_inactive_owner_cannot_sign_in(self):
         self.owner.is_active = False
@@ -175,9 +181,12 @@ class SessionTests(APITestCase):
 
     @override_settings(HIVORA_OWNER_USERNAME="")
     def test_missing_owner_pin_fails_closed(self):
-        self.assertFalse(self.client.login(**self.credentials))
-        self.client.force_login(self.owner)
-        self.assertEqual(self.client.get("/api/runs/").status_code, 403)
+        # No owner pin: nobody is owner, accounts still work as users.
+        self.assertTrue(self.client.login(**self.credentials))
+        session = self.client.get(SESSION).json()
+        self.assertTrue(session["authenticated"])
+        self.assertFalse(session["is_owner"])
+        self.assertEqual(self.client.get("/api/agents/manage/").status_code, 403)
 
     def test_malformed_unicode_in_login_fields_returns_bad_request(self):
         for payload in (

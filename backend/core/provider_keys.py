@@ -1,10 +1,10 @@
 """Resolve saved in-app provider keys for execution.
 
-Single-owner app: request paths pass request.user; background queue paths
-resolve the owner via HIVORA_OWNER_USERNAME. Saved enabled keys for the
-free providers (openrouter/gemini/groq) feed core.llm.chat; server env
-keys remain the fallback inside llm. Coding-tool and custom connections
-are stored-only (labelled as such in the UI) and never used here.
+Multi-user app: saved enabled keys for the free providers
+(openrouter/gemini/groq) feed core.llm.chat. Server env keys are the
+owner's own fallback and are never spent on other users' runs.
+Coding-tool and custom connections are stored-only (labelled as such
+in the UI) and never used here.
 """
 
 import os
@@ -13,6 +13,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 
 from .models import ProviderConnection, UserProfile
+from .permissions import is_owner
 from .secrets_box import decrypt_secret
 
 FREE_KINDS = ("openrouter", "gemini", "groq")
@@ -48,11 +49,22 @@ def saved_credentials(user):
     return credentials
 
 
+def env_keys_allowed(user):
+    """Server env provider keys belong to the owner alone.
+
+    user=None is the server/CLI context (health, management command),
+    never a public request path.
+    """
+    return user is None or is_owner(user)
+
+
 def provider_configured(user=None):
-    """{provider: bool} — saved enabled key OR server env key."""
+    """{provider: bool} — saved key, or env key for the owner only."""
     saved = saved_credentials(user)
+    allow_env = env_keys_allowed(user)
     return {
-        kind: kind in saved or bool(os.getenv(_ENV_KEYS[kind], "").strip())
+        kind: kind in saved
+        or (allow_env and bool(os.getenv(_ENV_KEYS[kind], "").strip()))
         for kind in FREE_KINDS
     }
 

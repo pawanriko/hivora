@@ -13,7 +13,6 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import Run
-from .permissions import IsOwner
 from .queue import kick_worker
 from .serializers import RunDetailSerializer
 from .views import detailed_runs
@@ -26,8 +25,8 @@ _ACTIVE = (Run.Status.QUEUED, Run.Status.RUNNING)
 _CURSOR = re.compile(r"[a-f0-9]{64}")
 
 
-def _snapshot(pk):
-    run = get_object_or_404(detailed_runs(), pk=pk)
+def _snapshot(pk, user):
+    run = get_object_or_404(detailed_runs(user), pk=pk)
     data = RunDetailSerializer(run).data
     encoded = json.dumps(data, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode()).hexdigest(), data
@@ -36,14 +35,12 @@ def _snapshot(pk):
 class RunEvents(APIView):
     """Return a snapshot as soon as it changes, or null after a short wait."""
 
-    permission_classes = (IsOwner,)
-
     def get(self, request, pk):
         cursor = request.query_params.get("cursor")
         if cursor is not None and not _CURSOR.fullmatch(cursor):
             return Response({"detail": "Invalid run event cursor."}, status=400)
 
-        current, data = _snapshot(pk)
+        current, data = _snapshot(pk, request.user)
         if data["status"] in _ACTIVE:
             kick_worker()
         if cursor != current:
@@ -56,7 +53,7 @@ class RunEvents(APIView):
             # Never hold a transaction or a row lock while awaiting changes.
             while (remaining := deadline - time.monotonic()) > 0:
                 time.sleep(min(EVENT_INTERVAL_SECONDS, remaining))
-                current, data = _snapshot(pk)
+                current, data = _snapshot(pk, request.user)
                 if cursor != current:
                     return Response({"cursor": current, "run": data})
                 if data["status"] not in _ACTIVE:
@@ -165,14 +162,13 @@ def _markdown(data):
 
 
 class RunExport(APIView):
-    permission_classes = (IsOwner,)
     content_negotiation_class = _ExportNegotiation
 
     def get(self, request, pk):
         kind = request.query_params.get("format", "json")
         if kind not in ("json", "md"):
             return Response({"detail": "Choose format=json or format=md."}, status=400)
-        run = get_object_or_404(detailed_runs(), pk=pk)
+        run = get_object_or_404(detailed_runs(request.user), pk=pk)
         data = RunDetailSerializer(run).data
         if kind == "json":
             content = json.dumps(data, ensure_ascii=False, indent=2) + "\n"

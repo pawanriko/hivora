@@ -1,6 +1,6 @@
 """Chat agent that creates and edits automations from plain instructions.
 
-One owner-only endpoint. When a free provider key is configured the
+One authenticated, per-user endpoint. When a free provider key is configured the
 instruction is parsed by the existing Groq -> Gemini -> OpenRouter chain
 (``core.llm.chat``); otherwise a deterministic local parser handles clear
 English/Hinglish instructions. Either way the result goes through
@@ -22,9 +22,15 @@ from . import llm
 from .audit import record_automation
 from .llm import clean_text
 from .models import Agent, Automation
-from .provider_keys import any_provider_configured, profile_context, saved_credentials
+from .provider_keys import (
+    any_provider_configured,
+    env_keys_allowed,
+    profile_context,
+    saved_credentials,
+)
 from .queue import next_run_time
 from .serializers import _CREDENTIAL, AutomationSerializer
+from .views import user_scope
 
 MAX_MESSAGE_CHARS = 4000
 _PROVIDER_KEYS = ("GROQ_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY")
@@ -318,7 +324,10 @@ def _provider_spec(message, automation, agents, user=None):
     profile = profile_context(user)
     if profile:
         system += "\n" + profile
-    result = llm.chat(system, json.dumps(context), credentials=saved_credentials(user))
+    result = llm.chat(
+        system, json.dumps(context), credentials=saved_credentials(user),
+        allow_env_keys=env_keys_allowed(user),
+    )
     text = result.text.strip()
     if text.startswith("```"):
         text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text)
@@ -433,7 +442,7 @@ class AutomationChat(APIView):
             )
         if idempotency_key and data.get("automation_id") is None:
             existing = Automation.objects.filter(
-                idempotency_key=idempotency_key
+                user=request.user, idempotency_key=idempotency_key
             ).first()
             if existing is not None:
                 return Response({
@@ -451,7 +460,10 @@ class AutomationChat(APIView):
                     {"detail": "automation_id ek number hona chahiye."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            automation = get_object_or_404(Automation, pk=automation_id)
+            automation = get_object_or_404(
+                Automation.objects.filter(user_scope(request.user)),
+                pk=automation_id,
+            )
 
         agents = _agents()
         mode, provider, model, note = "local-parser", None, None, ""
@@ -500,7 +512,9 @@ class AutomationChat(APIView):
             )
         try:
             with transaction.atomic():
-                saved = serializer.save()
+                saved = serializer.save(
+                    user=automation.user if automation else request.user
+                )
                 if action == "create" and idempotency_key:
                     saved.idempotency_key = idempotency_key
                     saved.save(update_fields=["idempotency_key"])
@@ -511,7 +525,7 @@ class AutomationChat(APIView):
                 )
         except IntegrityError:
             existing = Automation.objects.filter(
-                idempotency_key=idempotency_key
+                user=request.user, idempotency_key=idempotency_key
             ).first()
             if existing is None:
                 raise

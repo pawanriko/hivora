@@ -3,7 +3,7 @@
 import time
 
 from . import llm
-from .provider_keys import provider_configured, saved_credentials
+from .provider_keys import env_keys_allowed, provider_configured, saved_credentials
 
 PROVIDERS = ("auto", "groq", "gemini", "openrouter")
 SYSTEM = "You are a connectivity check. Reply with OK only."
@@ -27,7 +27,10 @@ def smoke_provider(provider, user=None, credential=None):
     prompt = completion = None
     error = None
     try:
-        key, model, generate = llm._provider_config(provider, credential=credential)
+        key, model, generate = llm._provider_config(
+            provider, credential=credential,
+            allow_env_keys=env_keys_allowed(user) or credential is not None,
+        )
         result = generate(SYSTEM, USER, key, model, diagnostic=True, extra_secrets=tuple(c.get('key','') for c in credentials.values()))
         prompt, completion = result.usage[-1]
     except llm._ProviderError as exc:

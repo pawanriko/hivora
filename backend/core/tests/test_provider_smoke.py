@@ -206,17 +206,19 @@ class SmokePermissionTests(TestCase):
         return ProviderSmokeView.as_view()(request)
 
     @patch("core.smoke_views.smoke_provider")
-    def test_only_owner_can_trigger_a_call(self, smoke):
-        for user in (None, self.other):
-            self.assertIn(
-                self.request({"provider": "groq"}, user).status_code, (401, 403)
-            )
+    def test_only_authenticated_can_trigger_a_call(self, smoke):
+        self.assertIn(
+            self.request({"provider": "groq"}, None).status_code, (401, 403)
+        )
         smoke.assert_not_called()
         smoke.return_value = {"ok": True}
+        # Other users may smoke-test their own saved keys.
+        self.assertEqual(
+            self.request({"provider": "groq"}, self.other).status_code, 200
+        )
         self.assertEqual(
             self.request({"provider": "groq"}, self.owner).status_code, 200
         )
-        smoke.assert_called_once_with("groq", self.owner)
 
     @patch("core.smoke_views.smoke_provider")
     def test_bad_or_extra_fields_are_rejected(self, smoke):

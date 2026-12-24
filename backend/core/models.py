@@ -67,6 +67,10 @@ class Automation(models.Model):
         DAILY = "daily", "Every day"
         WEEKLY = "weekly", "Every week"
 
+    user = models.ForeignKey(
+        "auth.User", related_name="automations", null=True, blank=True,
+        on_delete=models.CASCADE,
+    )
     name = models.CharField(max_length=120)
     goal = models.TextField(max_length=4000)
     # Ordered specialist agent slugs. Empty = let the Orchestrator plan.
@@ -83,7 +87,7 @@ class Automation(models.Model):
     run_time = models.TimeField(null=True, blank=True)
     # Chat-create idempotency: a retried request returns the same automation.
     idempotency_key = models.CharField(
-        max_length=64, unique=True, null=True, blank=True, editable=False
+        max_length=64, null=True, blank=True, editable=False
     )
     next_run_at = models.DateTimeField(null=True, blank=True)
     last_run_at = models.DateTimeField(null=True, blank=True)
@@ -92,6 +96,13 @@ class Automation(models.Model):
 
     class Meta:
         ordering = ("-updated_at", "-pk")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "idempotency_key"],
+                condition=models.Q(idempotency_key__isnull=False),
+                name="unique_automation_idempotency_per_user",
+            )
+        ]
 
     def __str__(self):
         return self.name
@@ -104,6 +115,10 @@ class Run(TokenUsage):
         DONE = "done", "Done"
         FAILED = "failed", "Failed"
 
+    user = models.ForeignKey(
+        "auth.User", related_name="runs", null=True, blank=True,
+        on_delete=models.CASCADE,
+    )
     goal = models.TextField(max_length=4000)
     automation = models.ForeignKey(
         Automation, related_name="runs", null=True, blank=True,
@@ -197,6 +212,10 @@ class AuditEntry(models.Model):
         AUTOMATION_RUN = "automation_run", "Automation run"
 
     objects = _AuditQuerySet.as_manager()
+    user = models.ForeignKey(
+        "auth.User", related_name="audit_entries", null=True, blank=True,
+        on_delete=models.SET_NULL,
+    )
     event = models.CharField(max_length=24, choices=Event, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
     details = models.JSONField(editable=False)
@@ -204,7 +223,10 @@ class AuditEntry(models.Model):
     class Meta:
         base_manager_name = "objects"
         ordering = ("-created_at", "-pk")
-        indexes = [models.Index(fields=["-created_at", "-id"], name="audit_newest")]
+        indexes = [
+            models.Index(fields=["-created_at", "-id"], name="audit_newest"),
+            models.Index(fields=["user", "-created_at"], name="audit_user_newest"),
+        ]
 
     def save(self, *args, **kwargs):
         if not self._state.adding or self.pk is not None:

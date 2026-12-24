@@ -1,18 +1,16 @@
-"""Owner-only provider smoke endpoint."""
+"""Authenticated provider smoke endpoint (own keys; env keys owner-only)."""
 
 import threading
 
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .permissions import IsOwner
 from .smoke import PROVIDERS, smoke_provider
 
 _smoke_slot = threading.Lock()
 
 
 class ProviderSmokeView(APIView):
-    permission_classes = (IsOwner,)
 
     def post(self, request):
         data = request.data

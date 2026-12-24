@@ -310,7 +310,7 @@ def _openrouter(system, user, key, model, *, diagnostic=False, extra_secrets=())
     return _generation(data, prior, "openrouter", _parse_openrouter, extra_secrets)
 
 
-def _provider_config(name, model_hint=None, credential=None):
+def _provider_config(name, model_hint=None, credential=None, allow_env_keys=True):
     if name == "groq":
         key_env, model_env, default, allowed, generate = (
             "GROQ_API_KEY", "GROQ_MODEL", DEFAULT_GROQ_MODEL, GROQ_MODELS, _groq
@@ -328,7 +328,9 @@ def _provider_config(name, model_hint=None, credential=None):
         raise _ProviderError("unknown provider", "invalid_provider")
     # A saved (in-app) credential wins over the server env key.
     credential = credential or {}
-    key = (credential.get("key") or "").strip() or os.getenv(key_env, "").strip()
+    key = (credential.get("key") or "").strip() or (
+        os.getenv(key_env, "").strip() if allow_env_keys else ""
+    )
     hint_ok = isinstance(model_hint, str) and (
         model_hint in allowed
         or (name == "openrouter" and _openrouter_model_allowed(model_hint))
@@ -384,7 +386,7 @@ def _hint_provider(model_hint):
     return None
 
 
-def chat(system: str, user: str, model_hint: str | None = None, credentials=None) -> ChatResult:
+def chat(system: str, user: str, model_hint: str | None = None, credentials=None, allow_env_keys: bool = True) -> ChatResult:
     """Try OpenRouter, then Gemini, then Groq (the UI order).
 
     A provider/model hint moves that provider to the front. ``credentials``
@@ -413,7 +415,8 @@ def chat(system: str, user: str, model_hint: str | None = None, credentials=None
     for name in order:
         try:
             key, model, generate = _provider_config(
-                name, model_hint, credentials.get(name)
+                name, model_hint, credentials.get(name),
+                allow_env_keys=allow_env_keys,
             )
             result = generate(system, user, key, model, extra_secrets=saved_secrets)
             usage += result.usage

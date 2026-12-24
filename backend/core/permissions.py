@@ -1,4 +1,4 @@
-"""Every protected route checks the explicitly configured owner."""
+"""Multi-user workspace: any active account, owner keeps admin rights."""
 
 from django.conf import settings
 from django.contrib.auth.backends import ModelBackend
@@ -17,9 +17,10 @@ def is_owner(user):
 
 
 class OwnerBackend(ModelBackend):
+    # Class name kept: existing sessions store this backend path.
     def user_can_authenticate(self, user):
         # Applies to both login and reloading a saved Django session.
-        return is_owner(user)
+        return bool(user.is_active)
 
 
 class IsOwner(BasePermission):

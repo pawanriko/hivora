@@ -10,7 +10,12 @@ from django.utils import timezone
 
 from . import llm, planning, routing
 from .models import USAGE_FIELDS, Agent, ApprovalItem, Run, Task
-from .provider_keys import owner_user, profile_context, saved_credentials
+from .provider_keys import (
+    env_keys_allowed,
+    owner_user,
+    profile_context,
+    saved_credentials,
+)
 from .queue import owned_run
 
 _RULES = """
@@ -79,7 +84,8 @@ def _account(run_id, token, task, response):
             row.save(update_fields=USAGE_FIELDS)
 
 
-def _ask(agent, rules, data, model_hint=None, credentials=None, profile=""):
+def _ask(agent, rules, data, model_hint=None, credentials=None, profile="",
+         allow_env_keys=True):
     system = agent.system_prompt + _RULES + rules
     if profile:
         system += "\n" + profile
@@ -88,6 +94,7 @@ def _ask(agent, rules, data, model_hint=None, credentials=None, profile=""):
         json.dumps(data, ensure_ascii=False),
         model_hint=model_hint or agent.model,
         credentials=credentials,
+        allow_env_keys=allow_env_keys,
     )
 
 
@@ -125,7 +132,8 @@ def _synthesis(text, tasks):
     return llm.clean_text(result), suggestions
 
 
-def _wave(run_id, token, tasks, batch, feedback=None, credentials=None, profile=""):
+def _wave(run_id, token, tasks, batch, feedback=None, credentials=None,
+          profile="", allow_env_keys=True):
     """Take a stable input snapshot before dispatching this wave in parallel."""
     prior = _context(t for t in tasks if t.agent.slug != planning.REVIEWER)
     with owned_run(run_id, token) as run:
@@ -149,7 +157,7 @@ def _wave(run_id, token, tasks, batch, feedback=None, credentials=None, profile=
                     else "\nRevise your prior work to resolve the reviewer findings."
                 )
                 data["review_feedback"] = feedback[-4000:]
-            futures[pool.submit(_ask, task.agent, rules, data, model_hint, credentials, profile)] = task
+            futures[pool.submit(_ask, task.agent, rules, data, model_hint, credentials, profile, allow_env_keys)] = task
 
         for future in as_completed(futures):
             task = futures[future]
@@ -212,6 +220,7 @@ def execute_run(run_id, token):
         if not boss:
             raise planning.PlanningError("Orchestrator is disabled or missing.")
         goal = run.goal
+        run_user = run.user
         steps_snapshot = list(run.steps_snapshot or [])
         provider_model = run.provider_model or None
         lead = Task.objects.create(
@@ -227,14 +236,16 @@ def execute_run(run_id, token):
     def account_lead(response):
         _account(run_id, token, lead, response)
 
-    owner = owner_user()
-    credentials = saved_credentials(owner)
-    profile = profile_context(owner)
+    # Legacy runs (pre-multi-user) belong to the owner.
+    actor = run_user if run_user is not None else owner_user()
+    credentials = saved_credentials(actor)
+    profile = profile_context(actor)
+    allow_env = env_keys_allowed(actor)
 
     if steps_snapshot:
         plan = planning.plan_from_steps(steps_snapshot, agents)
     else:
-        plan = planning.plan(goal, agents, on_call=account_lead, credentials=credentials, profile_context=profile, model_hint=provider_model)
+        plan = planning.plan(goal, agents, on_call=account_lead, credentials=credentials, profile_context=profile, model_hint=provider_model, allow_env_keys=allow_env)
     with owned_run(run_id, token) as run:
         lead.title = llm.clean_text(plan[0].title)[:200]
         lead.instruction = llm.clean_text(plan[0].instruction)[:2000]
@@ -259,7 +270,7 @@ def execute_run(run_id, token):
         )
 
     for _, group in groupby(tasks, key=lambda t: t.wave):
-        _wave(run_id, token, tasks, list(group), credentials=credentials, profile=profile)
+        _wave(run_id, token, tasks, list(group), credentials=credentials, profile=profile, allow_env_keys=allow_env)
 
     reviewer = tasks[-1] if tasks[-1].agent.slug == planning.REVIEWER else None
     builders = [task for task in tasks if task.agent.slug in planning.BUILDERS]
@@ -270,8 +281,8 @@ def execute_run(run_id, token):
                 status=Task.Status.PENDING, started_at=None, finished_at=None
             )
         for _, group in groupby(revision_tasks, key=lambda t: t.wave):
-            _wave(run_id, token, tasks, list(group), reviewer.output, credentials, profile)
-        _wave(run_id, token, tasks, [reviewer], reviewer.output, credentials, profile)
+            _wave(run_id, token, tasks, list(group), reviewer.output, credentials, profile, allow_env)
+        _wave(run_id, token, tasks, [reviewer], reviewer.output, credentials, profile, allow_env)
 
     failed = reviewer is not None and reviewer.status == Task.Status.FAILED
     if failed:
@@ -289,7 +300,7 @@ def execute_run(run_id, token):
         try:
             response = _ask(
                 boss, _SYNTHESIS, {"goal": goal, "context": _context(tasks)},
-                provider_model, credentials, profile,
+                provider_model, credentials, profile, allow_env,
             )
         except Exception as exc:
             account_lead(exc)

@@ -197,7 +197,7 @@ class AutomationChatTests(TestCase):
         self.assertIn(response.status_code, (401, 403))
         self.assertEqual(Automation.objects.count(), 0)
 
-    def test_non_owner_blocked(self):
+    def test_non_owner_gets_own_workspace(self):
         other = APIClient()
         other.force_login(
             get_user_model().objects.create_user(username="intruder", is_staff=True)
@@ -207,8 +207,9 @@ class AutomationChatTests(TestCase):
             {"message": "Roz tech news summary banao"},
             format="json",
         )
-        self.assertIn(response.status_code, (401, 403))
-        self.assertEqual(Automation.objects.count(), 0)
+        self.assertEqual(response.status_code, 201)
+        automation = Automation.objects.get()
+        self.assertEqual(automation.user.username, "intruder")
 
     @patch.dict(os.environ, NO_KEYS, clear=True)
     def test_bad_payloads_rejected(self):

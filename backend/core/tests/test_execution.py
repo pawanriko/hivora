@@ -174,7 +174,7 @@ class WorkerTests(TestCase):
         prompts = dict(Agent.objects.values_list("slug", "system_prompt"))
         calls = []
 
-        def respond(system, user, model_hint=None, credentials=None):
+        def respond(system, user, model_hint=None, credentials=None, **kwargs):
             role = next(slug for slug, prompt in prompts.items() if prompt in system)
             calls.append(role)
             if role == "orchestrator":

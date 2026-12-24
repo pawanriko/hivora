@@ -34,13 +34,16 @@ class AuditTests(APITestCase):
         self.client.force_authenticate(self.owner)
         self.enterContext(patch("core.queue.kick_worker"))
 
-    def test_audit_is_owner_only_and_read_only(self):
+    def test_audit_is_per_user_and_read_only(self):
         guest = APIClient()
         self.assertEqual(guest.get(AUDIT).status_code, 403)
         guest.force_authenticate(
             get_user_model().objects.create_superuser(username="other")
         )
-        self.assertEqual(guest.get(AUDIT).status_code, 403)
+        # Another user gets their own (empty) audit trail, never the owner's.
+        other_response = guest.get(AUDIT)
+        self.assertEqual(other_response.status_code, 200)
+        self.assertEqual(other_response.json(), [])
         response = self.client.get(AUDIT)
         self.assertEqual(response.status_code, 200)
         self.assertIn("no-store", response["Cache-Control"])

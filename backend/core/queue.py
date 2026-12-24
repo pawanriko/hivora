@@ -72,7 +72,7 @@ def next_run_time(automation, *, from_time=None):
     return now + interval
 
 
-def enqueue_run(goal, *, automation=None):
+def enqueue_run(goal, *, automation=None, user=None):
     if clean_text(goal) != goal:
         raise UnsafeGoal("Remove credentials or invalid characters from the goal.")
     required = {"orchestrator"}
@@ -96,6 +96,7 @@ def enqueue_run(goal, *, automation=None):
         raise AgentsUnavailable("Unavailable agents: " + ", ".join(sorted(missing)))
     with transaction.atomic():
         run = Run.objects.create(
+            user=user if user is not None else getattr(automation, "user", None),
             goal=goal,
             status=Run.Status.QUEUED,
             automation=automation,
