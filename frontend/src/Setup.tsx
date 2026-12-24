@@ -83,7 +83,7 @@ function KeyCard({ kind, label, hint, connection, storedOnly, disabled, onSaved 
           ? <span className="connect-badge">Connected · {connection.key_hint}</span>
           : <span className="connect-hint">{hint}</span>}
     </div>
-    {storedOnly && <p className="connect-hint">Stored only — Hivora is key ko use nahi karta, sirf save rakhta hai.</p>}
+    {storedOnly && <p className="connect-hint">Stored only — Hivora never uses this key, it just saves it for you.</p>}
     <div className="connect-row">
       <input type="password" value={key} autoComplete="off" spellCheck={false} disabled={disabled}
         placeholder={connection?.has_key ? 'Paste a new key to replace' : 'Paste API key'}
@@ -99,7 +99,7 @@ function KeyCard({ kind, label, hint, connection, storedOnly, disabled, onSaved 
       </button>}
       {connection?.has_key && <button type="button" className="connect-remove" disabled={busy} onClick={() => void remove()}>Remove</button>}
     </div>
-    {testing && <p className="connect-hint" role="status">Key test ho rahi hai…</p>}
+    {testing && <p className="connect-hint" role="status">Testing key…</p>}
     {result && <TestResult result={result} />}
     {error && <p className="setup-error" role="alert">{error}</p>}
   </div>
@@ -138,8 +138,8 @@ export function ConnectPanel() {
 
   return <div className="connect-panel">
     <h3>Free providers</h3>
-    <p className="setup-sub">Keys are encrypted on the server and never shown back in full. Save karte hi key auto-test hogi; baad me kabhi bhi <strong>Test key</strong> dabao.</p>
-    {loading && <p className="setup-sub" role="status">Saved connections load ho rahe hain…</p>}
+    <p className="setup-sub">Keys are encrypted on the server and never shown back in full. A key is tested automatically when saved; use <strong>Test key</strong> anytime after that.</p>
+    {loading && <p className="setup-sub" role="status">Loading saved connections…</p>}
     {FREE_PROVIDERS.map(p => <KeyCard key={p.kind} {...p} connection={byKind(p.kind)} disabled={loading} onSaved={() => void reload()} />)}
 
     <button type="button" className="setup-ghost" onClick={() => setShowCustom(v => !v)}>
@@ -152,7 +152,7 @@ export function ConnectPanel() {
         <label>Model<input value={custom.model} onChange={e => setCustom({ ...custom, model: e.target.value })} placeholder="model-id" /></label>
         <label>API key<input type="password" value={custom.api_key} autoComplete="off" onChange={e => setCustom({ ...custom, api_key: e.target.value })} placeholder="Paste API key" /></label>
       </div>
-      <p className="connect-hint">Custom provider stored only hai — Hivora isse call nahi karta.</p>
+      <p className="connect-hint">Custom providers are stored only — Hivora does not call them.</p>
       <div className="connect-row">
         <button type="button" className="setup-primary" disabled={busy || !custom.name.trim() || !custom.base_url.trim()} onClick={() => void addCustom()}>
           {busy ? 'Adding…' : 'Add custom provider'}
@@ -192,7 +192,7 @@ export function ConnectPanel() {
     </div>)}
 
     <h3>Coding tools</h3>
-    <p className="setup-sub">Stored only — ye keys Hivora use nahi karta, sirf save rehti hain.</p>
+    <p className="setup-sub">Stored only — Hivora never uses these keys, it just saves them for you.</p>
     {CODING_TOOLS.map(p => <KeyCard key={p.kind} {...p} storedOnly connection={byKind(p.kind)} disabled={loading} onSaved={() => void reload()} />)}
     {error && <p className="setup-error" role="alert">{error}</p>}
   </div>
@@ -200,7 +200,7 @@ export function ConnectPanel() {
 
 /* ---------- Connectors / plugins / MCP ---------- */
 export function ConnectorsPanel() {
-  const [connectors, setConnectors] = useState<Connector[]>([])
+  const [connectors, setConnectors] = useState<Connector[] | null>(null)
   const [error, setError] = useState('')
   const [busyId, setBusyId] = useState<number | null>(null)
   const [form, setForm] = useState({ name: '', kind: 'mcp' as 'mcp' | 'plugin', transport: 'http' as 'http' | 'stdio', url: '', command: '', args: '' })
@@ -234,11 +234,11 @@ export function ConnectorsPanel() {
   return <div className="connect-panel">
     <h3>Plugins &amp; MCP servers</h3>
     <p className="setup-sub">
-      Configuration only — agents abhi connectors ke tools use nahi karte. HTTP MCP
+      Configuration only — agents do not use connector tools yet. HTTP MCP
       servers can be tested live (initialize + tools list). Stdio servers are
       stored as configuration only — Hivora does not run local commands on the server.
     </p>
-    {connectors.map(c => <div className="connect-card" key={c.id}>
+    {(connectors ?? []).map(c => <div className="connect-card" key={c.id}>
       <div className="connect-card-head">
         <strong>{c.name}</strong>
         <span className="connect-badge" data-status={c.status}>
@@ -261,7 +261,8 @@ export function ConnectorsPanel() {
           onClick={() => void act(c.id, () => api.deleteConnector(c.id))}>Delete</button>
       </div>
     </div>)}
-    {connectors.length === 0 && <p className="setup-sub">No connectors yet. Add your first MCP server below.</p>}
+    {connectors === null && <p className="setup-sub" role="status">Loading connectors…</p>}
+    {connectors !== null && connectors.length === 0 && <p className="setup-sub">No connectors yet. Add your first MCP server below.</p>}
 
     <div className="connect-card">
       <strong>Add connector</strong>
@@ -391,7 +392,7 @@ export function OnboardingWizard({ profile, onDone }: {
 
 /* ---------- Guided tour ---------- */
 const TOUR: { view: WorkspaceView; title: string; text: string }[] = [
-  { view: 'chat', title: 'Chat', text: 'Bol ke automation banao — describe the work, Hivora creates it.' },
+  { view: 'chat', title: 'Chat', text: 'Describe the work in plain words — Hivora creates the automation.' },
   { view: 'automations', title: 'Automations', text: 'Saved workflows you can run now or schedule daily / hourly.' },
   { view: 'agents', title: 'Agents', text: 'Your specialist team. Enable, edit or add agents here.' },
   { view: 'connectors', title: 'Connectors', text: 'Providers, coding tools, plugins and MCP servers — connect everything here.' },

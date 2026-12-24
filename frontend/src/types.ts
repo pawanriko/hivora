@@ -29,7 +29,7 @@ export interface ManagedAgent extends Agent {
 }
 
 export interface OAuthStatus { google: boolean; github: boolean }
-export type Session = { csrfToken: string; oauth: OAuthStatus } & (
+export type Session = { csrfToken: string; oauth: OAuthStatus; is_owner: boolean } & (
   | { authenticated: true; username: string }
   | { authenticated: false; username: null }
 )

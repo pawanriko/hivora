@@ -31,7 +31,7 @@ export function Automations({ agents, onRun }: {
   agents: Agent[]
   onRun: (runId: number) => void
 }) {
-  const [items, setItems] = useState<Automation[]>([])
+  const [items, setItems] = useState<Automation[] | null>(null)
   const [form, setForm] = useState<AutomationInput>(blank)
   const [editing, setEditing] = useState<number | null>(null)
   const [saving, setSaving] = useState(false)
@@ -106,7 +106,7 @@ export function Automations({ agents, onRun }: {
     setRunningId(item.id); setError(''); setNotice('')
     try {
       const run = await api.runAutomation(item.id)
-      setNotice(`“${item.name}” started — run #${run.id} Workflow me dikhega.`)
+      setNotice(`“${item.name}” started — run #${run.id} will open in Workflow.`)
       onRun(run.id)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not start the automation.')
@@ -176,8 +176,9 @@ export function Automations({ agents, onRun }: {
     </form>
 
     <div className="auto-list">
-      {items.length === 0 && <div className="auto-card"><p>No automations yet. Create your first one.</p></div>}
-      {items.map(item => <article className="auto-card" key={item.id}>
+      {items === null && <div className="auto-card"><p role="status">Loading automations…</p></div>}
+      {items !== null && items.length === 0 && <div className="auto-card"><p>No automations yet. Create your first one.</p></div>}
+      {(items ?? []).map(item => <article className="auto-card" key={item.id}>
         <header>
           <h3>{item.name}</h3>
           <span className="auto-badge" data-enabled={item.enabled}>

@@ -46,7 +46,7 @@ export async function mockBackend(page: Page) {
     const path = new URL(req.url()).pathname
     if (req.method() === 'GET') {
       if (path === '/api/auth/session/') return route.fulfill({ json: {
-        authenticated: true, username: 'owner', csrfToken: 'test-session-token',
+        authenticated: true, username: 'owner', csrfToken: 'test-session-token', is_owner: true,
       } })
       if (path === '/api/profile/') return route.fulfill({ json: {
         display_name: 'Owner', answers: {}, onboarding_completed: true, tour_completed: true,

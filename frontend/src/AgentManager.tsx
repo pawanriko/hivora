@@ -87,7 +87,7 @@ function AgentForm({ agent, busy, onSave, onCancel }: {
         setDirty(true)
         setForm(old => ({ ...old, name, ...(!slugEdited ? { slug: slugify(name) } : {}) }))
       }} /></label>
-      <label>Slug<input required maxLength={50} pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
+      <label>Slug<span className="field-hint">Short ID used in URLs and step references, e.g. code-reviewer. Lowercase letters, numbers and dashes.</span><input required maxLength={50} pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
         title="Lowercase letters, numbers and single hyphens" value={form.slug} disabled={!!agent}
         onChange={e => { setSlugEdited(true); update('slug', e.target.value) }} /></label>
       <label>Role<input required maxLength={120} value={form.role} onChange={e => update('role', e.target.value)} /></label>
@@ -96,13 +96,13 @@ function AgentForm({ agent, busy, onSave, onCancel }: {
       </select></label>
       <label className="agent-full">Description<textarea required maxLength={2000} rows={3}
         value={form.description} onChange={e => update('description', e.target.value)} /></label>
-      <label className="agent-full">System prompt<textarea required maxLength={8000} rows={10}
+      <label className="agent-full">System prompt<span className="field-hint">The standing instructions this agent follows on every run — its role, tone and rules.</span><textarea required maxLength={8000} rows={10}
         value={form.system_prompt} onChange={e => update('system_prompt', e.target.value)} /></label>
       <label>Icon<select value={form.icon} onChange={e => update('icon', e.target.value)}>
         {[...new Set([...icons, form.icon])].map(icon => <option key={icon} value={icon}>{icon}</option>)}
       </select></label>
       <label>Color<input required type="color" value={form.color} onChange={e => update('color', e.target.value)} /></label>
-      <label>Sort order<input type="number" required min={0} max={9999} value={form.sort_order}
+      <label>Sort order<span className="field-hint">Lower numbers appear first in the agent list.</span><input type="number" required min={0} max={9999} value={form.sort_order}
         onChange={e => update('sort_order', Number(e.target.value))} /></label>
       <label className="agent-check"><input type="checkbox" checked={form.enabled}
         onChange={e => update('enabled', e.target.checked)} /> Enabled</label>
@@ -140,6 +140,7 @@ export function AgentManager({ agents, loading, error, busy, onRefresh, onSave }
   return <section className="agent-manager" aria-label="Agent management">
     <div className="agent-list">
       <div className="agent-list-heading"><h2>Catalogue</h2><button type="button" onClick={() => choose(null)} disabled={busy}>New agent</button></div>
+      <p className="agent-help">Shared specialist agents that run every workflow. Changes here apply to future runs for all accounts; existing runs keep the plan they started with.</p>
       {loading && <div className="hp-skeleton" role="status" aria-label="Loading agents"><i /><i /><i /></div>}
       {error && <div role="alert" className="agent-error">{error} <button type="button" onClick={onRefresh}>Retry</button></div>}
       {!loading && !error && !agents.length && <p>No agents yet. Create a specialist to get started.</p>}

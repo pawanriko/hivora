@@ -71,8 +71,8 @@ function ThemePicker({ theme, setTheme }: { theme: Theme; setTheme: (theme: Them
   </div>
 }
 
-function ProfileMenu({ username, loggingOut, disabled, onLogout, onReplayTour, onOpenSetup }: {
-  username: string; loggingOut: boolean; disabled: boolean; onLogout: () => void
+function ProfileMenu({ username, isOwner, loggingOut, disabled, onLogout, onReplayTour, onOpenSetup }: {
+  username: string; isOwner: boolean; loggingOut: boolean; disabled: boolean; onLogout: () => void
   onReplayTour: () => void; onOpenSetup: () => void
 }) {
   const [open, setOpen] = useState(false)
@@ -105,7 +105,7 @@ function ProfileMenu({ username, loggingOut, disabled, onLogout, onReplayTour, o
     {open && <div className="profile-menu" id="profile-menu" role="group" aria-label="Profile">
       <div className="profile-menu-head">
         <span className="profile-avatar profile-avatar-large" aria-hidden="true">{initial}</span>
-        <span className="profile-menu-user"><strong>{username}</strong><small>Owner</small></span>
+        <span className="profile-menu-user"><strong>{username}</strong><small>{isOwner ? 'Owner' : 'Member'}</small></span>
       </div>
       <button type="button" className="profile-logout" onClick={() => { setOpen(false); onOpenSetup() }}>
         Setup &amp; connectors
@@ -259,19 +259,19 @@ function RunSummary({ run, step, busy, onDecide }: {
 
 const views = {
   workflow: { title: 'Workflow canvas', icon: 'network', description: '' },
-  chat: { title: 'Automation chat', icon: 'message-circle', description: 'Bol ke automation banao, bol ke edit karo' },
+  chat: { title: 'Automation chat', icon: 'message-circle', description: 'Describe it in plain words — create and edit automations by chatting' },
   agents: { title: 'Agent management', icon: 'layers', description: 'Manage your specialist catalogue' },
   automations: { title: 'Automations', icon: 'zap', description: 'Saved workflows you can run or schedule' },
   executions: { title: 'Execution history', icon: 'history', description: 'Previous workflow runs' },
   providers: { title: 'Providers', icon: 'activity', description: 'Check model access and usage' },
   connectors: { title: 'Connectors', icon: 'network', description: 'Providers, coding tools, plugins and MCP servers' },
-  audit: { title: 'Audit log', icon: 'list-checks', description: 'Owner activity, newest first' },
+  audit: { title: 'Audit log', icon: 'list-checks', description: 'Your activity, newest first' },
 }
 
 export default function App() {
   const [view, setView] = useState<WorkspaceView>('workflow')
   const workflow = useWorkflow(view === 'workflow')
-  const { username, logout, loggingOut } = useAuth()
+  const { username, isOwner, logout, loggingOut } = useAuth()
   const [theme, setTheme] = useState<Theme>(initialTheme)
   const [leftCollapsed, setLeftCollapsed] = useState(() => readSetting('sidebar') === 'closed')
   const [rightCollapsed, setRightCollapsed] = useState(() => readSetting('inspector') === 'closed')
@@ -328,8 +328,8 @@ export default function App() {
   useEffect(() => { saveSetting('sidebar', leftCollapsed ? 'closed' : 'open') }, [leftCollapsed])
   useEffect(() => { saveSetting('inspector', rightCollapsed ? 'closed' : 'open') }, [rightCollapsed])
   useEffect(() => {
-    if (view === 'agents') void workflow.reloadManagedAgents()
-  }, [view, workflow.reloadManagedAgents])
+    if (view === 'agents' && isOwner) void workflow.reloadManagedAgents()
+  }, [view, isOwner, workflow.reloadManagedAgents])
   useEffect(() => {
     if (workflow.error) setToast(workflow.error)
   }, [workflow.error])
@@ -428,7 +428,7 @@ export default function App() {
       <div className="breadcrumbs" aria-label="Breadcrumb"><span>Workflows</span><Icon name="chevron-right" size={15} /><strong>AI Agent Swarm</strong></div>
       <div className="top-actions">
         <ThemePicker theme={theme} setTheme={setTheme} />
-        <ProfileMenu username={profile?.display_name || username} loggingOut={loggingOut} disabled={workflow.busy}
+        <ProfileMenu username={profile?.display_name || username} isOwner={isOwner} loggingOut={loggingOut} disabled={workflow.busy}
           onReplayTour={startTour}
           onOpenSetup={() => changeView('connectors')}
           onLogout={() => {
@@ -481,8 +481,18 @@ export default function App() {
 
         </> : view === 'chat' ? <AutomationChat onOpenAutomations={() => changeView('automations')} />
           : view === 'automations' ? <Automations agents={catalogueAgents} onRun={id => void openRun(id)} />
-          : view === 'agents' ? <AgentManager agents={workflow.managedAgents} loading={workflow.agentsLoading}
-          error={workflow.agentError} busy={workflow.busy} onRefresh={() => void workflow.reloadManagedAgents()} onSave={saveAgent} />
+          : view === 'agents' ? (isOwner
+            ? <AgentManager agents={workflow.managedAgents} loading={workflow.agentsLoading}
+              error={workflow.agentError} busy={workflow.busy} onRefresh={() => void workflow.reloadManagedAgents()} onSave={saveAgent} />
+            : <section className="agent-manager" aria-label="Agent catalogue">
+                <div className="agent-list">
+                  <div className="agent-list-heading"><h2>Catalogue</h2></div>
+                  <p className="agent-help">These shared specialist agents run your workflows. The catalogue is managed by the workspace owner, so it is read-only for your account — pick agents when you write a goal or an automation.</p>
+                  {catalogueAgents.map(item => <div className="agent-list-item" key={item.slug}>
+                    <Icon name={item.icon} size={17} /><span><strong>{item.name}</strong><small>{item.enabled ? item.role : 'Disabled'}</small></span>
+                  </div>)}
+                </div>
+              </section>)
           : view === 'connectors' ? <section className="connectors-view" aria-label="Connectors">
               <ConnectPanel /><ConnectorsPanel />
             </section>

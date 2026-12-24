@@ -28,7 +28,7 @@ function errorMessage(status: number, data: unknown): string {
   const detail = data && typeof data === 'object' && 'detail' in data &&
     typeof data.detail === 'string' ? data.detail : ''
   if (status === 403 && /csrf/i.test(detail)) {
-    return 'Security token expired (CSRF). Page reload karke dobara try karo — session abhi bhi valid ho sakta hai.'
+    return 'Security token expired (CSRF). Reload the page and try again — your session may still be valid.'
   }
   if (status === 403 && !detail) return 'Your session is no longer valid. Sign in again.'
   if (data && typeof data === 'object') {
@@ -193,7 +193,7 @@ async function auth(path: string, signal?: AbortSignal, body?: object): Promise<
   if (!data || typeof data !== 'object' || !('authenticated' in data) ||
       !('username' in data) || !('csrfToken' in data) ||
       typeof data.csrfToken !== 'string' || !data.csrfToken.trim() ||
-      (path === 'login' && !data.authenticated) || (path === 'logout' && data.authenticated)) {
+      ((path === 'login' || path === 'signup') && !data.authenticated) || (path === 'logout' && data.authenticated)) {
     throw new ApiError(200, invalidData)
   }
   if (signal?.aborted) throw new DOMException('Request canceled', 'AbortError')
@@ -203,13 +203,14 @@ async function auth(path: string, signal?: AbortSignal, body?: object): Promise<
     typeof (oauthRaw as Record<string, unknown>).github === 'boolean'
     ? oauthRaw as { google: boolean; github: boolean }
     : { google: false, github: false }
+  const isOwner = 'is_owner' in data && data.is_owner === true
   if (data.authenticated === true && typeof data.username === 'string' && data.username) {
     csrfToken = data.csrfToken
-    return { authenticated: true, username: data.username, csrfToken, oauth }
+    return { authenticated: true, username: data.username, csrfToken, oauth, is_owner: isOwner }
   }
   if (data.authenticated === false && data.username === null) {
     csrfToken = data.csrfToken
-    return { authenticated: false, username: null, csrfToken, oauth }
+    return { authenticated: false, username: null, csrfToken, oauth, is_owner: false }
   }
   throw new ApiError(200, invalidData)
 }
@@ -261,6 +262,8 @@ export const api = {
   session: (signal?: AbortSignal) => auth('session', signal),
   login: (username: string, password: string, signal?: AbortSignal) =>
     auth('login', signal, { username, password }),
+  signup: (username: string, password: string, signal?: AbortSignal) =>
+    auth('signup', signal, { username, password }),
   logout: (signal?: AbortSignal) => auth('logout', signal, {}),
   async automations(signal?: AbortSignal): Promise<Automation[]> {
     const data = await request('/automations/', signal)

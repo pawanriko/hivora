@@ -24,7 +24,10 @@
 .auto-step small { color: var(--accent); font-weight: 700; }
 .auto-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 12px; align-items: end; }
 .auto-enabled { display: inline-flex !important; align-items: center; gap: 7px; padding-bottom: 10px; }
-.auto-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.auto-actions {
+  display: flex; gap: 8px; flex-wrap: wrap;
+  position: sticky; bottom: 0; padding: 10px 0 2px; background: var(--surface);
+}
 .auto-actions button {
   display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 6px 12px;
   border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2);

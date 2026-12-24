@@ -6,6 +6,7 @@ import './Auth.css'
 
 interface Account {
   username: string
+  isOwner: boolean
   loggingOut: boolean
   logout: () => Promise<void>
 }
@@ -28,7 +29,7 @@ type Gate =
   | { state: 'checking' }
   | { state: 'error'; message: string }
   | { state: 'login'; message?: string; oauth?: { google: boolean; github: boolean } }
-  | { state: 'signed-in'; username: string }
+  | { state: 'signed-in'; username: string; isOwner: boolean }
 
 function oauthErrorMessage(): string | undefined {
   try {
@@ -57,6 +58,7 @@ function GitHubMark() {
 export function AuthGate({ children }: { children: ReactNode }) {
   const [gate, setGate] = useState<Gate>({ state: 'checking' })
   const [pending, setPending] = useState(false)
+  const [mode, setMode] = useState<'signin' | 'signup'>('signin')
   const [logoutError, setLogoutError] = useState('')
   const [check, setCheck] = useState<{ reason: CheckReason }>({ reason: 'initial' })
   // Splash only on first load of this browser session, not every reload.
@@ -92,7 +94,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
         if (check.reason === 'logout') {
           setLogoutError('You are still signed in. Please try signing out again.')
         }
-        setGate({ state: 'signed-in', username: session.username })
+        setGate({ state: 'signed-in', username: session.username, isOwner: session.is_owner })
       } else {
         setGate({ state: 'login', message: oauthErrorMessage(), oauth: session.oauth })
       }
@@ -113,8 +115,16 @@ export function AuthGate({ children }: { children: ReactNode }) {
     setPending(true)
     setGate(current => current.state === 'login' ? { state: 'login', oauth: current.oauth } : current)
     try {
-      const session = await api.login(String(form.get('username')).trim(), String(form.get('password')))
-      if (session.authenticated) setGate({ state: 'signed-in', username: session.username })
+      const username = String(form.get('username')).trim()
+      const password = String(form.get('password'))
+      if (mode === 'signup' && password !== String(form.get('confirm'))) {
+        setGate(current => ({ state: 'login', message: 'Passwords do not match.', oauth: current.state === 'login' ? current.oauth : undefined }))
+        return
+      }
+      const session = mode === 'signup'
+        ? await api.signup(username, password)
+        : await api.login(username, password)
+      if (session.authenticated) setGate({ state: 'signed-in', username: session.username, isOwner: session.is_owner })
     } catch (error) {
       if (error instanceof ApiError && error.status === 403) recheck('expired')
       else setGate(current => ({ state: 'login', message: describe(error), oauth: current.state === 'login' ? current.oauth : undefined }))
@@ -141,7 +151,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   if (splash) return <Splash />
   if (gate.state === 'signed-in') {
-    return <AuthContext.Provider value={{ username: gate.username, loggingOut: pending, logout }}>
+    return <AuthContext.Provider value={{ username: gate.username, isOwner: gate.isOwner, loggingOut: pending, logout }}>
       {logoutError && <div className="auth-warning" role="alert">
         {logoutError}
         <button type="button" onClick={() => setLogoutError('')}>Dismiss</button>
@@ -159,7 +169,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
         <button type="button" onClick={() => recheck(check.reason)}>Retry</button>
       </>}
       {gate.state === 'login' && <>
-        <h1>Sign in to your workspace</h1>
+        <h1>{mode === 'signup' ? 'Create your workspace' : 'Sign in to your workspace'}</h1>
         <div className="oauth-buttons">
           <a className="oauth-button" href="/api/auth/oauth/google/start/"
             aria-disabled={!gate.oauth?.google}
@@ -172,19 +182,46 @@ export function AuthGate({ children }: { children: ReactNode }) {
             <GitHubMark /> Continue with GitHub
           </a>
           {(!gate.oauth?.google || !gate.oauth?.github) &&
-            <p className="oauth-note">Google/GitHub sign-in turns on once its keys are set on the server. Username sign-in works now.</p>}
+            <p className="oauth-note">Google/GitHub sign-in is for the workspace owner and turns on once its keys are set on the server. Everyone else can create an account below.</p>}
         </div>
         <div className="auth-divider" aria-hidden="true"><span>or</span></div>
         <form method="post" onSubmit={login}>
           <label>Username
-            <input name="username" autoComplete="username" required disabled={pending} />
+            <input name="username" autoComplete="username" required disabled={pending}
+              minLength={mode === 'signup' ? 3 : undefined}
+              maxLength={mode === 'signup' ? 30 : undefined}
+              pattern={mode === 'signup' ? '[A-Za-z0-9][A-Za-z0-9._-]{2,29}' : undefined}
+              title={mode === 'signup' ? '3–30 characters: letters, numbers, dot, dash or underscore, starting with a letter or number.' : undefined} />
           </label>
           <label>Password
-            <input name="password" type="password" autoComplete="current-password" required disabled={pending} />
+            <input name="password" type="password" required disabled={pending}
+              autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+              minLength={mode === 'signup' ? 8 : undefined} />
           </label>
+          {mode === 'signup' && <>
+            <label>Confirm password
+              <input name="confirm" type="password" autoComplete="new-password" required disabled={pending} />
+            </label>
+            <p className="oauth-note">Username: 3–30 letters, numbers, dot, dash or underscore. Password: at least 8 characters, not a common or all-number password.</p>
+          </>}
           {gate.message && <p role="alert">{gate.message}</p>}
-          <button type="submit" disabled={pending}>{pending ? 'Signing in…' : 'Sign in'}</button>
+          <button type="submit" disabled={pending}>
+            {pending
+              ? (mode === 'signup' ? 'Creating account…' : 'Signing in…')
+              : (mode === 'signup' ? 'Create account' : 'Sign in')}
+          </button>
         </form>
+        <p className="auth-switch">
+          {mode === 'signup' ? 'Already have an account? ' : 'New to Hivora? '}
+          <button type="button" className="auth-switch-button" disabled={pending}
+            onClick={() => {
+              setMode(mode === 'signup' ? 'signin' : 'signup')
+              setGate(current => current.state === 'login'
+                ? { state: 'login', oauth: current.oauth } : current)
+            }}>
+            {mode === 'signup' ? 'Sign in' : 'Create account'}
+          </button>
+        </p>
       </>}
     </section>
   </main>

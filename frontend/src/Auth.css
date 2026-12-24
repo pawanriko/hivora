@@ -83,3 +83,10 @@
 .oauth-note { margin: 0; font-size: 12px; }
 .auth-divider { display: flex; align-items: center; gap: 12px; margin: 16px 0 4px; color: var(--muted); font-size: 12px; }
 .auth-divider::before, .auth-divider::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+
+.auth-switch { margin: 18px 0 0; text-align: center; }
+.auth-card button.auth-switch-button {
+  width: auto; padding: 0; margin: 0; background: transparent;
+  color: var(--accent); font-weight: 650; cursor: pointer;
+}
+.auth-card button.auth-switch-button:hover { filter: none; text-decoration: underline; }

@@ -87,3 +87,44 @@ test('an unconfirmed logout rechecks the session without resubmitting', async ({
   await expect(page.locator('[data-node="orchestrator"]')).toBeVisible()
   expect(attempts).toBe(1)
 })
+
+test('public signup creates an account and opens the workspace', async ({ page }) => {
+  await mockBackend(page)
+  const password = 'correct-horse-9'
+  const writes: string[] = []
+  await page.route('**/api/**', route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (path === '/api/auth/session/') {
+      return route.fulfill({ json: { authenticated: false, username: null, csrfToken: 'initial' } })
+    }
+    if (path === '/api/auth/signup/') {
+      writes.push(path + ':' + request.headers()['x-csrftoken'])
+      const form = request.postDataJSON()
+      if (form.username === 'taken') {
+        return route.fulfill({ status: 409, json: { detail: 'That username is already taken.' } })
+      }
+      return route.fulfill({ json: {
+        authenticated: true, username: form.username, csrfToken: 'rotated', is_owner: false,
+      } })
+    }
+    return route.fallback()
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Create account', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Create your workspace' })).toBeVisible()
+  await page.getByLabel('Username').fill('taken')
+  await page.getByLabel('Password', { exact: true }).fill(password)
+  await page.getByLabel('Confirm password').fill(password)
+  await page.getByRole('button', { name: 'Create account', exact: true }).last().click()
+  await expect(page.getByRole('alert')).toContainText(/already taken/i)
+  await page.getByLabel('Username').fill('newuser')
+  await page.getByLabel('Password', { exact: true }).fill(password)
+  await page.getByLabel('Confirm password').fill(password + 'x')
+  await page.getByRole('button', { name: 'Create account', exact: true }).last().click()
+  await expect(page.getByRole('alert')).toContainText(/do not match/i)
+  await page.getByLabel('Confirm password').fill(password)
+  await page.getByRole('button', { name: 'Create account', exact: true }).last().click()
+  await expect(page.locator('[data-node="orchestrator"]')).toBeVisible()
+  expect(writes).toEqual(['/api/auth/signup/:initial', '/api/auth/signup/:initial'])
+})

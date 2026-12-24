@@ -194,7 +194,9 @@ export function useWorkflow(watchRun: boolean) {
     current.current?.controller.abort()
     const controller = new AbortController()
     current.current = { kind, controller }
-    setBusy(true)
+    // Opening a saved run is a read: it must not flip the Execute
+    // button into its disabled "Executing…" state.
+    if (kind === 'write') setBusy(true)
     setError(null)
     try {
       await work(controller.signal)
@@ -205,7 +207,7 @@ export function useWorkflow(watchRun: boolean) {
     } finally {
       if (!controller.signal.aborted) {
         current.current = null
-        setBusy(false)
+        if (kind === 'write') setBusy(false)
       }
     }
   }

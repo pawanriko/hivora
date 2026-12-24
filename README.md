@@ -254,3 +254,19 @@ Future work includes durable workers, token-level streaming, independently tampe
 - The public health endpoint now reports the app `version`, single-sourced
   from `core.__version__` (also used as the MCP clientInfo version), so a
   live deployment can be verified after a push.
+
+## v0.9.0 — public signup & multi-user workspaces (24 Dec 2026)
+
+- Anyone can now create an account from the login page (username +
+  password, rate-limited, Django password validators). Google/GitHub
+  sign-in stays owner-only.
+- Runs, automations and audit entries are scoped per user; the agent
+  catalogue is shared and owner-managed. Legacy owner rows are assigned
+  to the owner account by migration.
+- Server environment provider keys are owner-only: other accounts use
+  their own saved keys from the Connectors page.
+- Fix list from the v0.8.2 live test: opening a saved run no longer shows
+  "Executing…", chat suggestion chips wrap, Automations/Connectors show a
+  loading state instead of a false empty state, bigger minimap, clearer
+  canvas text, sticky inspector tabs and form save bars, English connector
+  copy, agent/provider helper text, relative audit timestamps.

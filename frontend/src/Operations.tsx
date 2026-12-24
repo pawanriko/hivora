@@ -5,6 +5,22 @@ import { tokenCount, totalTokens } from './usage'
 import type { AuditEntry, ProviderChoice, ProviderConnection, ProviderResult } from './types'
 import './operations.css'
 
+function relativeTime(value: string) {
+  const then = Date.parse(value)
+  if (!Number.isFinite(then)) return value
+  const seconds = Math.max(0, Math.round((Date.now() - then) / 1000))
+  if (seconds < 60) return 'just now'
+  const minutes = Math.round(seconds / 60)
+  if (minutes < 60) return minutes + (minutes === 1 ? ' minute ago' : ' minutes ago')
+  const hours = Math.round(minutes / 60)
+  if (hours < 24) return hours + (hours === 1 ? ' hour ago' : ' hours ago')
+  const days = Math.round(hours / 24)
+  if (days < 30) return days + (days === 1 ? ' day ago' : ' days ago')
+  return new Date(then).toLocaleDateString(undefined, {
+    month: 'short', day: 'numeric', year: 'numeric',
+  })
+}
+
 function problem(error: unknown) {
   return error instanceof Error ? error.message : 'Request failed. Check your connection and try again.'
 }
@@ -43,10 +59,10 @@ export function Providers() {
   return <section className="ops-view" aria-label="Provider check">
     <div className="ops-card">
       <h2>Test a connection</h2>
-      <p>Send a short test prompt using your saved key (Connectors page) or the server’s API key. This uses provider quota.</p>
+      <p>Send a short test prompt using your own saved key from the Connectors page. This uses a little of that provider’s quota.</p>
       <p>{connectedKinds.length
-        ? 'Connected: ' + connectedKinds.join(', ')
-        : 'Koi provider connected nahi hai — Connectors page se free key add karo.'}</p>
+        ? 'Your connected providers: ' + connectedKinds.join(', ') + '. “Auto” picks the first connected one.'
+        : 'No provider connected yet — add a free key on the Connectors page, then test it here.'}</p>
       <div className="ops-controls">
         <label>Provider
           <select disabled={pending} value={provider} onChange={e => {
@@ -125,7 +141,7 @@ export function Audit() {
         <summary>
           <span>#{item.id}</span>
           <strong>{item.event}</strong>
-          <time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time>
+          <time dateTime={item.created_at} title={new Date(item.created_at).toLocaleString()}>{relativeTime(item.created_at)}</time>
           <Icon name="chevron-down" size={15} />
         </summary>
         <pre>{JSON.stringify(item.details, null, 2)}</pre>
