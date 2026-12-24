@@ -10,7 +10,6 @@ page. The response always says which mode produced it.
 """
 
 import json
-import os
 import re
 
 from django.db import IntegrityError, transaction

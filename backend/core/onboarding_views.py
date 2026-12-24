@@ -7,8 +7,6 @@ write-only, stored Fernet-encrypted, and only ever returned masked.
 import ipaddress
 import json
 import socket
-import urllib.error
-import urllib.request
 from urllib.parse import urlsplit
 
 from django.shortcuts import get_object_or_404

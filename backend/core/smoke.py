@@ -1,6 +1,5 @@
 """Owner-invoked, single-request provider diagnostics. Never returns model text."""
 
-import os
 import time
 
 from . import llm

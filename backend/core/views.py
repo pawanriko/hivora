@@ -1,4 +1,3 @@
-import os
 
 from django.db import DatabaseError, connection, transaction
 from django.db.models import Prefetch
