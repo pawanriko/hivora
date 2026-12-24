@@ -15,6 +15,7 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from . import __version__
 from .models import Connector, ProviderConnection, UserProfile
 from .secrets_box import decrypt_secret, encrypt_secret, key_unreadable, masked
 from .smoke import smoke_provider
@@ -509,7 +510,7 @@ class ConnectorTest(APIView):
                 {
                     "protocolVersion": "2025-03-26",
                     "capabilities": {},
-                    "clientInfo": {"name": "Hivora", "version": "0.8.1"},
+                    "clientInfo": {"name": "Hivora", "version": __version__},
                 },
             )
             if not isinstance(init, dict) or "error" in init or "result" not in init:

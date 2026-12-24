@@ -246,3 +246,11 @@ Future work includes durable workers, token-level streaming, independently tampe
   messages. Onboarding answers personalize planner/chat context. Optional
   `HIVORA_KEY_ENCRYPTION_SECRET` separates key encryption from
   `DJANGO_SECRET_KEY`; unreadable saved keys are flagged in the UI.
+
+## v0.8.2 — inspection cleanup (24 Dec 2026)
+
+- Ruff-clean backend: removed unused imports (`os` in automation chat, smoke
+  and views; `urllib.request` in onboarding views) and sorted queue imports.
+- The public health endpoint now reports the app `version`, single-sourced
+  from `core.__version__` (also used as the MCP clientInfo version), so a
+  live deployment can be verified after a push.

@@ -7,6 +7,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from . import __version__
 from .audit import record_agent, record_automation, record_decision
 from .models import Agent, ApprovalItem, Automation, Run, Task
 from .provider_keys import owner_user, provider_configured
@@ -45,6 +46,7 @@ class HealthView(APIView):
         return Response(
             {
                 "status": "ok" if db else "degraded",
+                "version": __version__,
                 "db": db,
                 "groq_configured": bool(configured.get("groq")),
                 "gemini_configured": bool(configured.get("gemini")),
