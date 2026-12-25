@@ -90,3 +90,8 @@
   color: var(--accent); font-weight: 650; cursor: pointer;
 }
 .auth-card button.auth-switch-button:hover { filter: none; text-decoration: underline; }
+
+dialog.recovery { margin: auto; width: min(388px, 92vw); color: var(--text); }
+.recovery::backdrop { background: rgb(0 0 0 / 60%); }
+.recovery code { display: block; user-select: all; overflow-wrap: anywhere; padding: 12px; background: var(--bg); }
+.recovery p { margin: 16px 0; line-height: 1.5; }
