@@ -1,3 +1,4 @@
+import { Skeleton } from './Skeleton'
 import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { api, ApiError, sessionExpired } from './api'
 import { BrandMark } from './Icon'
@@ -264,7 +265,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
       {gate.state === 'login' && <button type="button" className="auth-home"
         disabled={pending} onClick={() => navigate('home')}>← Back to home</button>}
       <div className="auth-brand"><BrandMark /> Hivora</div>
-      {gate.state === 'checking' && <p role="status">Checking your session…</p>}
+      {gate.state === 'checking' && <Skeleton label="Checking your session" />}
       {gate.state === 'error' && <>
         <p role="alert">{gate.message}</p>
         <button type="button" onClick={() => recheck(check.reason)}>Retry</button>
@@ -293,7 +294,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
         </>}
         <form key={mode} method="post" onSubmit={login}>
           <label>Username
-            <input name="username" autoComplete="username" required disabled={pending}
+            <input name="username" spellCheck={false} autoComplete="username" required disabled={pending}
               minLength={mode === 'signup' ? 3 : undefined}
               maxLength={mode === 'signup' ? 30 : undefined}
               pattern={mode === 'signup' ? '[A-Za-z0-9][A-Za-z0-9._\\-]{2,29}' : undefined}
