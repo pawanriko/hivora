@@ -13,8 +13,8 @@ interface Message {
 }
 
 const suggestions = [
-  'Roz subah tech news ka summary banao with Researcher, naam Daily Tech rakho',
-  'Har hafte DBMS revision notes banao with Exam Coach',
+  'Summarize my research notes daily with Researcher',
+  'Create weekly database study notes with Exam Coach',
   'Create a daily automation to plan my study topics',
 ]
 
@@ -24,7 +24,7 @@ export function AutomationChat({ onOpenAutomations }: { onOpenAutomations: () =>
   const [messages, setMessages] = useState<Message[]>([{
     id: nextId++,
     role: 'assistant',
-    text: 'Apna kaam batao, main automation bana dunga. Baad me yahi bol ke edit bhi karwa sakte ho — naam, roz/har ghante/weekly, band/chalu, agent add/remove.',
+    text: 'Describe a task and how often it should run. You can change the schedule, add agents, or pause an automation here.',
   }])
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
@@ -99,8 +99,8 @@ export function AutomationChat({ onOpenAutomations }: { onOpenAutomations: () =>
       id: nextId++,
       role: 'assistant',
       text: picked
-        ? `'${picked.name}' select kar liya. Ab bolo kya change karun — naam, trigger, band/chalu, agent add/remove, ya naya goal.`
-        : 'Theek hai, naya automation banate hain. Kaam batao.',
+        ? `What would you like to change in “${picked.name}”? Try “run weekly” or “add Researcher”.`
+        : 'What should your new automation do?',
     }])
   }
 
@@ -123,7 +123,7 @@ export function AutomationChat({ onOpenAutomations }: { onOpenAutomations: () =>
           setContextId(null)
           setMessages([{
             id: nextId++, role: 'assistant',
-            text: 'Naya automation banate hain. Kaam batao.',
+            text: 'What should your new automation do?',
           }])
         }}>
         New chat
@@ -166,7 +166,7 @@ export function AutomationChat({ onOpenAutomations }: { onOpenAutomations: () =>
         </div>
       </div>)}
       {busy && <div className="chat-row" data-role="assistant">
-        <div className="chat-bubble chat-typing" role="status">Automation bana raha hoon…</div>
+        <div className="chat-bubble chat-typing" role="status">Reading your request…</div>
       </div>}
     </div>
 
@@ -181,17 +181,16 @@ export function AutomationChat({ onOpenAutomations }: { onOpenAutomations: () =>
       </label>
       <textarea id="automation-chat-input" rows={2} value={draft} disabled={busy}
         placeholder={context
-          ? 'e.g. Naam badal ke Morning Brief kar do, har ghante chala do'
-          : 'e.g. Roz tech news ka summary banao, naam Daily Tech rakho'}
+          ? 'e.g. Rename to Morning Brief'
+          : 'e.g. Create a study plan daily at 9 am'}
         onChange={event => setDraft(event.target.value)} onKeyDown={keydown} />
       <button type="submit" disabled={busy || !draft.trim()}>
         <Icon name="send" size={15} /> Send
       </button>
     </form>
     <p className="chat-note">
-      Enter to send, Shift+Enter for a new line. Provider key configured ho to AI parse karta hai,
-      warna local parser (English/Hinglish keywords) — har reply pe mode likha hota hai.
-      API keys chat me mat bhejo.
+      Press Enter to send or Shift+Enter for a new line. Write in English or Hinglish.
+      Each reply shows whether AI or the local parser handled your request. Never share API keys here.
     </p>
   </section>
 }
