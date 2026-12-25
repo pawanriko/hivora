@@ -29,7 +29,7 @@
   background: var(--bg); color: var(--text);
 }
 .setup-card {
-  width: min(100%, 640px); padding: clamp(20px, 4vw, 34px);
+  width: min(100%, 640px); min-width: 0; overflow-wrap: anywhere; padding: clamp(20px, 4vw, 34px);
   border: 1px solid var(--border); border-radius: 18px;
   background: var(--surface); box-shadow: var(--shadow);
 }
@@ -68,8 +68,8 @@
   color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; text-decoration: underline;
 }
 .setup-scroll { max-height: 52dvh; overflow-y: auto; padding-right: 4px; }
-.setup-error { color: var(--danger); font-size: 13px; margin: 8px 0 0; }
-.setup-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 12px 0; }
+.setup-error { color: var(--danger); font-size: 13px; margin: 8px 0 0; overflow-wrap: anywhere; }
+.setup-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 12px 0; }
 .setup-grid label { display: grid; gap: 6px; font-size: 13px; font-weight: 550; }
 .setup-grid input, .setup-grid select {
   padding: 9px 11px; font: inherit; color: var(--text); background: var(--bg);
@@ -88,21 +88,27 @@
   font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px;
   background: var(--accent-soft); color: var(--accent);
 }
-.connect-badge[data-status="error"] { color: var(--danger); }
-.connect-hint { color: var(--muted); font-size: 12px; margin: 4px 0 0; overflow-wrap: anywhere; }
+.connect-badge[data-status="error"] { color: var(--danger); background: var(--bg); }
+.connect-badge:is([data-status="stored"], [data-status="untested"]) { color: var(--muted); background: var(--bg); }
+.connect-hint { color: var(--muted); font-size: 13px; margin: 4px 0 0; overflow-wrap: anywhere; }
 .connect-row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
 .connect-row input {
-  flex: 1; min-width: 160px; padding: 9px 11px; font: inherit; color: var(--text);
+  flex: 1; min-width: min(160px, 100%); padding: 9px 11px; font: inherit; color: var(--text);
   background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
 }
 .connect-row button {
   padding: 9px 16px; border-radius: 8px; font: inherit; font-weight: 600; cursor: pointer;
   border: 1px solid var(--border); background: var(--surface-3); color: var(--text);
 }
-.connect-row button:disabled { opacity: .55; cursor: not-allowed; }
-.connect-remove { color: var(--danger) !important; }
+.connect-row button:disabled { color: var(--muted); cursor: not-allowed; }
+.connect-row .connect-remove { color: var(--danger); background: var(--bg); }
+.connect-row .setup-primary:not(:disabled) { color: var(--accent-ink); background: var(--accent); }
 
-.connectors-view { padding: 4px 2px 28px; max-width: 820px; }
+.connectors-view {
+  width: 100%; min-height: 0; overflow: auto; overflow-wrap: anywhere;
+  padding: clamp(14px, 3vw, 40px) max(clamp(14px, 3vw, 40px), (100% - 800px) / 2);
+}
+.connectors-view > * + * { margin-top: 32px; }
 
 .tour-card {
   position: fixed; z-index: 90; left: 50%; bottom: 22px; transform: translateX(-50%);
@@ -116,3 +122,7 @@
 .tour-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; flex-wrap: wrap; }
 .setup-overlay { position: fixed; inset: 0; z-index: 95; overflow-y: auto; background: var(--bg); }
 .setup-ok { color: var(--accent, #2e9e6b); font-size: 13px; margin: 6px 0 0; }
+@media (max-width: 480px) {
+  .connect-row input:not(:only-child) { flex-basis: 100%; }
+  .connect-row button { flex: 1; padding-inline: 10px; }
+}
