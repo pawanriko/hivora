@@ -36,8 +36,9 @@ function oauthErrorMessage(): string | undefined {
   try {
     const provider = new URLSearchParams(location.search).get('auth_error')
     if (!provider) return undefined
+    if (provider === 'account_exists') return 'This email already has an account. Use your original sign-in method.'
     const label = provider === 'google' ? 'Google' : provider === 'github' ? 'GitHub' : 'That'
-    return label + ' sign-in did not work. Use the owner account, or sign in with username and password.'
+    return label + ' sign-in did not work. Try again or sign in with username and password.'
   } catch { return undefined }
 }
 
@@ -222,7 +223,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
             <GitHubMark /> Continue with GitHub
           </a>
           <p className="oauth-note">
-            Google and GitHub sign-in are for the workspace owner only.
+            Your first sign-in creates a private workspace.
             {(!gate.oauth?.google || !gate.oauth?.github) && <>
               {' '}{[!gate.oauth?.google && 'Google', !gate.oauth?.github && 'GitHub'].filter(Boolean).join(' and ')} sign-in
               is disabled because server setup is incomplete. Use your username and password below.
