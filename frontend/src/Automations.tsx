@@ -3,6 +3,7 @@ import { Skeleton } from './Skeleton'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api } from './api'
 import { CrewGallery } from './CrewGallery'
+import { emptyLimits, LimitFields, limitsFrom, parseLimits } from './RunLimits'
 import { Icon } from './Icon'
 import type { Agent, Automation, AutomationInput } from './types'
 import './automations.css'
@@ -37,6 +38,7 @@ export function Automations({ agents, onRun, showCrews, onCloseCrews }: {
   onRun: (runId: number) => void
 }) {
   const [items, setItems] = useState<Automation[] | null>(null)
+  const [limits, setLimits] = useState(emptyLimits)
   const [form, setForm] = useState<AutomationInput>(blank)
   const [editing, setEditing] = useState<number | null>(null)
   const [saving, setSaving] = useState(false)
@@ -63,10 +65,27 @@ export function Automations({ agents, onRun, showCrews, onCloseCrews }: {
   function toggleStep(slug: string) {
     setForm(current => ({
       ...current,
+      approval_steps: current.approval_steps?.filter(step => step !== slug),
       steps: current.steps.includes(slug)
         ? current.steps.filter(step => step !== slug)
         : [...current.steps, slug],
     }))
+  }
+
+  function toggleApproval(slug: string) {
+    setForm(current => {
+      const gated = current.approval_steps ?? []
+      return {
+        ...current,
+        approval_steps: gated.includes(slug) ? gated.filter(step => step !== slug) : [...gated, slug],
+      }
+    })
+  }
+
+  function resetEditor() {
+    setForm(blank)
+    setEditing(null)
+    setLimits(emptyLimits)
   }
 
   async function submit(event: FormEvent) {
@@ -74,14 +93,15 @@ export function Automations({ agents, onRun, showCrews, onCloseCrews }: {
     if (pending) return
     setSaving(true); setError(''); setNotice('')
     try {
+      const input = { ...form, ...parseLimits(limits, editing !== null) }
       if (editing === null) {
-        await api.createAutomation(form)
+        await api.createAutomation(input)
         setNotice('Automation created.')
       } else {
-        await api.updateAutomation(editing, form)
+        await api.updateAutomation(editing, input)
         setNotice('Automation updated.')
       }
-      setForm(blank); setEditing(null)
+      resetEditor()
       await reload()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save the automation.')
@@ -90,10 +110,11 @@ export function Automations({ agents, onRun, showCrews, onCloseCrews }: {
 
   function edit(item: Automation) {
     setEditing(item.id)
+    setLimits(limitsFrom(item))
     setForm({
       name: item.name, goal: item.goal, steps: [...item.steps],
       model: item.model, trigger: item.trigger, enabled: item.enabled,
-      run_time: item.run_time ?? null,
+      run_time: item.run_time ?? null, approval_steps: item.approval_steps ?? [],
     })
     setError(''); setNotice('')
   }
@@ -101,7 +122,7 @@ export function Automations({ agents, onRun, showCrews, onCloseCrews }: {
   function cloned(item: Automation) {
     onCloseCrews()
     // Keep any draft intact and show the new copy at the top of the saved list.
-    if (form === blank && !pending) edit(item)
+    if (form === blank && limits === emptyLimits && !pending) edit(item)
     setNotice(`“${item.name}” is in your automations. Edit the goal or choose Run now.`)
     if (items === null) void reload()
     setItems(current => [item, ...(current ?? []).filter(other => other.id !== item.id)])
@@ -112,7 +133,7 @@ export function Automations({ agents, onRun, showCrews, onCloseCrews }: {
     setDeletingId(item.id); setError(''); setNotice('')
     try {
       await api.deleteAutomation(item.id)
-      if (editing === item.id) { setEditing(null); setForm(blank) }
+      if (editing === item.id) { resetEditor() }
       setConfirmDeleteId(null)
       setNotice(`Automation “${item.name}” deleted.`)
       await reload()
@@ -159,6 +180,16 @@ export function Automations({ agents, onRun, showCrews, onCloseCrews }: {
           </label>)}
         </div>
       </fieldset>
+      {form.steps.length > 0 && <fieldset>
+        <legend>Step approvals</legend>
+        {form.steps.map(slug => <label key={slug} className="gate-choice">
+          <input type="checkbox" checked={form.approval_steps?.includes(slug) ?? false}
+            disabled={pending} onChange={() => toggleApproval(slug)} />
+          Pause before {specialists.find(agent => agent.slug === slug)?.name ?? slug}
+        </label>)}
+        <p className="auto-note">Open a paused run in Executions to approve, edit, or reject the next instruction.</p>
+      </fieldset>}
+      <LimitFields value={limits} onChange={setLimits} disabled={pending} />
       <div className="auto-row">
         <label>Trigger / schedule
           <select value={form.trigger} disabled={pending}
@@ -191,7 +222,7 @@ export function Automations({ agents, onRun, showCrews, onCloseCrews }: {
           {pending ? 'Saving…' : editing === null ? 'Create automation' : 'Save changes'}
         </button>
         {editing !== null && <button type="button" disabled={pending}
-          onClick={() => { setEditing(null); setForm(blank) }}>Cancel edit</button>}
+          onClick={() => { resetEditor() }}>Cancel edit</button>}
       </div>
       <p className="auto-note">Scheduled automations run when Hivora is awake; on free hosting that can be after the exact time.</p>
     </form>
@@ -210,6 +241,9 @@ export function Automations({ agents, onRun, showCrews, onCloseCrews }: {
         <dl>
           <dt>Trigger</dt><dd>{triggers.find(([v]) => v === item.trigger)?.[1] ?? item.trigger}{item.run_time ? ' · ' + item.run_time + ' IST' : ''}</dd>
           <dt>Steps</dt><dd>{item.steps.length ? item.steps.join(' → ') : 'Orchestrator plans'}</dd>
+          {!!item.approval_steps?.length && <><dt>Approvals</dt><dd>{item.approval_steps.join(', ')}</dd></>}
+          {item.token_limit != null && <><dt>Token limit</dt><dd>{item.token_limit.toLocaleString()}</dd></>}
+          {item.cost_limit_usd != null && <><dt>Cost limit</dt><dd>${Number(item.cost_limit_usd)} per run</dd></>}
           <dt>Model</dt><dd>{item.model || 'Each agent’s own'}</dd>
           <dt>Next run</dt><dd>{when(item.next_run_at)}</dd>
           <dt>Last run</dt><dd>{when(item.last_run_at)}</dd>
