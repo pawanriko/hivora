@@ -15,7 +15,7 @@ Django REST API ── WhiteNoise ── built React assets
        │
        └── leased background thread
               Orchestrator → specialists → reviewer → summary
-                     Groq first → Gemini → OpenRouter fallback
+                     OpenRouter → Gemini → Groq (unless explicitly selected)
 ```
 
 One Render web service serves the API and built UI. The database holds history across restarts. The app records approvals and generates text. It never executes generated commands, changes files, pushes, deploys, posts or spends money.
@@ -137,11 +137,11 @@ Render Free spins down after 15 minutes without inbound traffic. The first reque
 | `DATABASE_URL` | Neon **Connect** dialog. Blank uses SQLite locally. Required on Render. Remote PostgreSQL requires TLS. |
 | `HIVORA_OWNER_USERNAME` | Choose the single allowed Django username. Required for login and bootstrap. |
 | `HIVORA_OWNER_PASSWORD` | Choose a unique password in a password manager. Used only to create the owner. Remove it after bootstrap. |
-| `GROQ_API_KEY` | Create in Groq Console. Optional if Gemini is configured. |
-| `GEMINI_API_KEY` | Create in Google AI Studio. Optional if Groq is configured. |
+| `GROQ_API_KEY` | [Groq Console](https://console.groq.com/keys) · free tier. |
+| `GEMINI_API_KEY` | [Google AI Studio](https://aistudio.google.com/apikey) · use a Gemini-enabled key with free quota. |
 | `GROQ_MODEL` | Optional allowlisted model ID from Groq docs. Default `openai/gpt-oss-20b`. |
 | `GEMINI_MODEL` | Optional allowlisted model ID from Gemini docs. Default `gemini-3.5-flash-lite`. |
-| `OPENROUTER_API_KEY` | Create at openrouter.ai/keys. Optional if Groq/Gemini is configured. |
+| `OPENROUTER_API_KEY` | [OpenRouter](https://openrouter.ai/keys) · use free models. |
 | `OPENROUTER_MODEL` | Optional free model: `openrouter/free` (default) or any `:free` variant. Paid IDs are rejected. |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth web client. Enables Continue with Google together with `HIVORA_OWNER_EMAIL`. |
 | `HIVORA_OWNER_EMAIL` | The only Google email allowed to sign in (must be verified by Google). |
@@ -185,7 +185,26 @@ python manage.py smoke_provider --provider gemini
 python manage.py smoke_provider --provider openrouter
 ```
 
-Each invocation independently makes at most **one** request, only to the selected provider, with a fixed small prompt and a 256-token output cap. Auto selects Groq, then Gemini, then OpenRouter, by configured key; it does not retry or switch providers after a failure. The owner-only Providers panel performs the same check. The JSON report includes the provider, allowlisted model, elapsed milliseconds, prompt/completion token counts (nullable), success boolean, safe error code/message and exact upstream HTTP status when available. Error bodies, model-generated text, request headers and credentials are not returned. A configuration failure makes no request. The command exits nonzero on failure. Smoke calls consume the provider's quota; they are not attributed to workflow runs. No automatic diagnostic runs on startup.
+### Check every configured provider
+
+One working key is enough to start. Enabled keys in **Connectors** take precedence over the owner's Render environment variables. Other accounts only use their own keys. Model and provider selections still take priority in workflows. Each run skips providers that already rejected authentication, including during planning. Free quotas vary by account and region.
+
+After signing in, run this in the Hivora browser console to test your configured providers once each. The check consumes a small amount of quota and creates no run.
+
+```js
+const { csrfToken } = await fetch('/api/auth/session/').then(r => r.json())
+const check = await fetch('/api/providers/smoke/', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken },
+  body: JSON.stringify({ provider: 'all' })
+})
+const report = await check.json()
+console.table(report.providers ?? report)
+```
+
+An empty table means no accessible keys. Each row lists the key source, model, HTTP status and result. For `invalid-key`, replace the key at the reported source. For `access-denied`, check account permissions, key restrictions and region. For `quota` or `rate-limited`, check remaining credits and reset times. For `model-unavailable`, verify model access and the configured ID. Other errors such as `http_error` can indicate a rejected request. A generic HTTP 400 alone cannot establish model retirement. An `ok` confirms a small generation succeeded.
+
+Each invocation independently makes at most **one** request, only to the selected provider, with a fixed small prompt and a 256-token output cap. Auto selects OpenRouter, then Gemini, then Groq, by configured key; it does not retry or switch providers after a failure. The owner-only Providers panel performs the same check. The JSON report includes the provider, allowlisted model, elapsed milliseconds, prompt/completion token counts (nullable), success boolean, safe error code/message and exact upstream HTTP status when available. Error bodies, model-generated text, request headers and credentials are not returned. A configuration failure makes no request. The command exits nonzero on failure. Smoke calls consume the provider's quota; they are not attributed to workflow runs. No automatic diagnostic runs on startup.
 
 ### Live updates
 
@@ -217,7 +236,7 @@ All endpoints require the owner session except the health and session bootstrap 
 | POST | `/api/runs/{id}/rerun/` |
 | GET | `/api/runs/{id}/events/?cursor={cursor}` (omit cursor for initial snapshot) |
 | GET | `/api/runs/{id}/export/?format=json\|md` |
-| POST | `/api/providers/smoke/` (JSON body: provider = auto, groq or gemini) |
+| POST | `/api/providers/smoke/` (JSON body: provider = all, auto, groq, gemini or openrouter) |
 | GET, POST | `/api/automations/` |
 | GET, PATCH, DELETE | `/api/automations/{id}/` |
 | POST | `/api/automations/{id}/run/` |
