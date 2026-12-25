@@ -5,6 +5,7 @@ from rest_framework import serializers
 
 from .agents import AGENTS
 from .llm import GEMINI_MODELS, GROQ_MODELS, _openrouter_model_allowed, clean_text
+from .permissions import is_owner
 from .models import USAGE_FIELDS, Agent, ApprovalItem, Automation, Run, Task
 
 
@@ -96,7 +97,7 @@ class ManagedAgentSerializer(AgentSerializer):
             with transaction.atomic():
                 return super().create(validated_data)
         except IntegrityError:
-            if Agent.objects.filter(slug=validated_data["slug"]).exists():
+            if Agent.for_user(None).filter(slug=validated_data["slug"]).exists():
                 raise serializers.ValidationError(
                     {"slug": "This slug is in use."}
                 ) from None
@@ -119,7 +120,21 @@ class ManagedAgentSerializer(AgentSerializer):
 
 
 class TaskSerializer(serializers.ModelSerializer):
-    agent = AgentSerializer(read_only=True)
+    agent = serializers.SerializerMethodField()
+
+    def get_agent(self, task):
+        agent = task.agent
+        user = task.run.user
+        if user and not is_owner(user) and agent.member_id != user.pk:
+            # Pre-isolation tasks still reference the owner's editable catalog.
+            if not hasattr(self, "_catalog"):
+                self._catalog = {}
+            if user.pk not in self._catalog:
+                self._catalog[user.pk] = {a.slug: a for a in Agent.for_user(user)}
+            agent = self._catalog[user.pk].get(agent.slug)
+            if agent is None:
+                agent = Agent(id=0, slug="legacy", name="Legacy agent", enabled=False)
+        return AgentSerializer(agent).data
 
     class Meta:
         model = Task
@@ -218,7 +233,8 @@ class AutomationSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Use each agent at most once.")
         if "orchestrator" in slugs:
             raise serializers.ValidationError("The Orchestrator always runs first; do not list it as a step.")
-        known = set(Agent.objects.values_list("slug", flat=True))
+        user = getattr(self.context.get("request"), "user", None)
+        known = set(Agent.for_user(user).values_list("slug", flat=True))
         if unknown := [slug for slug in slugs if slug not in known]:
             raise serializers.ValidationError("Unknown agents: " + ", ".join(unknown))
         return slugs
