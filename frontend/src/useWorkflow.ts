@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { emptyLimits, limitsFrom, parseLimits } from './RunLimits'
 import { api, ApiError, type Decision } from './api'
 import type { Agent, ManagedAgent, RunDetail, RunSummary } from './types'
 
@@ -17,6 +18,7 @@ export function useWorkflow(watchRun: boolean) {
   const [agentError, setAgentError] = useState<string | null>(null)
   const [run, setRun] = useState<RunDetail | null>(null)
   const [runs, setRuns] = useState<RunSummary[]>([])
+  const [limits, setLimits] = useState(emptyLimits)
   const [goal, setGoal] = useState('Build a Django REST API for a habit tracker and review the code.')
   const [busy, setBusy] = useState(false)
   const [opening, setOpening] = useState(false)
@@ -160,7 +162,7 @@ export function useWorkflow(watchRun: boolean) {
         }
         if (updated) {
           setRun(updated)
-          if (updated.status === 'done' || updated.status === 'failed') {
+          if (['done', 'failed', 'paused'].includes(updated.status)) {
             void latestHistory.current()
             return
           }
@@ -223,7 +225,7 @@ export function useWorkflow(watchRun: boolean) {
     }
     let result: RunDetail | null = null
     const ok = await perform('write', async signal => {
-      const created = await api.createRun(text, signal)
+      const created = await api.createRun(text, signal, parseLimits(limits))
       if (signal.aborted) return
       result = created
       setRun(created)
@@ -238,6 +240,7 @@ export function useWorkflow(watchRun: boolean) {
       if (signal.aborted) return
       setRun(selected)
       setGoal(selected.goal)
+      setLimits(limitsFrom(selected))
     })
   }
 
@@ -249,6 +252,7 @@ export function useWorkflow(watchRun: boolean) {
       result = created
       setRun(created)
       setGoal(created.goal)
+      setLimits(limitsFrom(created))
       void refreshHistory()
     })
     return ok ? result : null
@@ -279,16 +283,34 @@ export function useWorkflow(watchRun: boolean) {
     return ok ? result : null
   }
 
-  async function decide(id: number, action: Decision): Promise<void> {
-    if (!run || !run.approvals.some(item => item.id === id && item.status === 'pending')) return
+  async function retryStep(taskId: number) {
+    if (!run || run.status !== 'failed' || !run.tasks.some(task => task.id === taskId && task.retryable)) return
+    await perform('write', async signal => {
+      const updated = await api.retryStep(run.id, taskId, signal)
+      if (signal.aborted) return
+      setRun(updated)
+      void refreshHistory()
+    })
+  }
+
+  async function decide(id: number, action: Decision, instruction?: string): Promise<void> {
+    const approval = run?.approvals.find(item => item.id === id && item.status === 'pending')
+    if (!run || !approval) return
     await perform('write', async signal => {
       try {
-        const updated = await api.decide(id, action, signal)
+        const updated = await api.decide(id, action, signal, instruction)
         if (signal.aborted) return
-        if (updated.run !== run.id) throw new ApiError(200, 'Unexpected approval response. Reopen the execution to verify its decision.')
+        if (updated.run !== run.id || updated.task_id !== approval.task_id) throw new ApiError(200, 'Unexpected approval response. Reopen the execution to verify its decision.')
         setRun(previous => previous?.id === run.id
           ? { ...previous, approvals: previous.approvals.map(item => item.id === id ? updated : item) }
           : previous)
+        if (approval.task_id != null) {
+          const fresh = await api.run(run.id, signal)
+          if (!signal.aborted) {
+            setRun(fresh)
+            void refreshHistory()
+          }
+        }
       } catch (err) {
         if (err instanceof ApiError && err.status === 409 && !signal.aborted) {
           const fresh = await api.run(run.id, signal)
@@ -301,7 +323,7 @@ export function useWorkflow(watchRun: boolean) {
 
   return {
     agents, managedAgents, agentsLoading, agentError, reloadManagedAgents, saveAgent,
-    run, runs, goal, setGoal, busy, opening, loading, catalogue, hasMore, loadMoreHistory, error,
+    run, runs, goal, setGoal, limits, setLimits, retryStep, busy, opening, loading, catalogue, hasMore, loadMoreHistory, error,
     historyLoading, historyError, search, setSearch, statusFilter, setStatusFilter,
     execute, openRun, rerun, deleteRun, refreshHistory, reloadAgents, decide,
     clearError: () => setError(null),
