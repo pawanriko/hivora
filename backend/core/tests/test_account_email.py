@@ -1,4 +1,4 @@
-"""Email verification and password reset (optional email, no lockout)."""
+"""Email verification and password reset (required signup email, soft gate)."""
 
 import re
 from unittest.mock import patch
@@ -57,7 +57,7 @@ class AccountEmailTests(APITestCase):
             path, payload, format="json", HTTP_X_CSRFTOKEN=self.csrf()
         )
 
-    # --- signup with optional email -------------------------------------
+    # --- signup with required email -------------------------------------
     def test_signup_with_email_stores_it_and_sends_verification(self):
         result = self.post(
             SIGNUP,
@@ -67,7 +67,7 @@ class AccountEmailTests(APITestCase):
         data = result.json()
         self.assertEqual(data["email"], "New@example.com")
         self.assertFalse(data["email_verified"])
-        # Recovery-code issuance (remote work) survives the email merge.
+        # The recovery code is still issued alongside email verification.
         self.assertTrue(data["recovery_code"])
         user = get_user_model().objects.get(username="newuser")
         self.assertEqual(user.email, "New@example.com")
@@ -76,11 +76,35 @@ class AccountEmailTests(APITestCase):
         self.assertEqual(mail.outbox[0].to, ["New@example.com"])
         self.assertIn("/verify-email?token=", mail.outbox[0].body)
 
-    def test_signup_without_email_still_works_and_sends_nothing(self):
-        result = self.post(SIGNUP, {"username": "plainuser", "password": STRONG})
+    def test_signup_without_email_is_rejected(self):
+        for payload in (
+            {"username": "plainuser", "password": STRONG},
+            {"username": "plainuser", "password": STRONG, "email": ""},
+            {"username": "plainuser", "password": STRONG, "email": None},
+        ):
+            result = self.post(SIGNUP, payload)
+            self.assertEqual(result.status_code, 400, result.content)
+            self.assertIn("required", result.json()["detail"])
+        self.assertFalse(
+            get_user_model().objects.filter(username="plainuser").exists()
+        )
+        self.assertEqual(mail.outbox, [])
+
+    def test_existing_user_without_email_still_logs_in(self):
+        # Accounts created before email was required are unaffected; the
+        # banner prompts them to add one (see resend test below).
+        result = self.post(
+            LOGIN, {"username": "noemail", "password": STRONG}
+        )
         self.assertEqual(result.status_code, 200, result.content)
         self.assertIsNone(result.json()["email"])
-        self.assertEqual(mail.outbox, [])
+        self.assertFalse(result.json()["email_verified"])
+
+    def test_anonymous_session_hides_email_fields(self):
+        data = self.client.get(SESSION).json()
+        self.assertFalse(data["authenticated"])
+        self.assertIsNone(data["email"])
+        self.assertFalse(data["email_verified"])
 
     def test_signup_rejects_invalid_and_duplicate_email(self):
         result = self.post(
@@ -135,6 +159,13 @@ class AccountEmailTests(APITestCase):
         token = token_from(mail.outbox[0])
         self.assertEqual(self.post(VERIFY, {"token": token + "x"}).status_code, 400)
         self.assertEqual(self.post(VERIFY, {"token": "garbage"}).status_code, 400)
+        raw = self.client.post(
+            VERIFY,
+            data='{"token": "\\ud800"}',
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=self.csrf(),
+        )
+        self.assertEqual(raw.status_code, 400)
         with patch("core.account_email.VERIFY_MAX_AGE", -1):
             self.assertEqual(self.post(VERIFY, {"token": token}).status_code, 400)
         profile = UserProfile.objects.get(user__username="verifyme")

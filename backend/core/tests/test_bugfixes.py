@@ -69,13 +69,13 @@ class SavedKeyTests(TestCase):
         self.assertIn("[REDACTED]", result.text)
 
     @patch.dict(os.environ, {}, clear=True)
-    def test_health_flags_include_saved_keys(self):
+    def test_health_does_not_disclose_saved_keys(self):
         self.save_key("groq", "gsk-saved-123456")
         configured = provider_configured(self.owner)
         self.assertTrue(configured["groq"])
         self.assertFalse(configured["openrouter"])
         response = APIClient().get("/api/health/")
-        self.assertTrue(response.data["groq_configured"])
+        self.assertEqual(set(response.data), {"status", "version", "db"})
 
     @patch.dict(os.environ, {}, clear=True)
     @patch("core.llm._open")
@@ -202,7 +202,10 @@ class ScheduleTimeTests(TestCase):
         automation = Automation.objects.get()
         self.assertEqual(automation.trigger, "daily")
         self.assertEqual(automation.run_time, time(9, 0))
-        self.assertIsNotNone(automation.next_run_at)
+        # No provider key in this test: saved disabled, not scheduled.
+        self.assertFalse(automation.enabled)
+        self.assertIsNone(automation.next_run_at)
+        self.assertEqual(response.data["code"], "provider_key_required")
         self.assertEqual(response.data["automation"]["run_time"], "09:00")
 
     @patch.dict(os.environ, {}, clear=True)

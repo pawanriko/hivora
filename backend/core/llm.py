@@ -24,6 +24,11 @@ def _openrouter_model_allowed(model):
     return model == DEFAULT_OPENROUTER_MODEL or bool(
         isinstance(model, str) and _OPENROUTER_MODEL.fullmatch(model)
     )
+PROVIDER_KEY_REQUIRED_CODE = "provider_key_required"
+PROVIDER_KEY_REQUIRED_MESSAGE = (
+    "Connect a free provider key first (OpenRouter, Groq or Gemini) "
+    "in Connectors, then retry."
+)
 MAX_OUTPUT_CHARS = 16_000
 MAX_RESPONSE_BYTES = 1_048_576
 MAX_INPUT_CHARS = 100_000
@@ -45,9 +50,10 @@ class ChatResult:
 class LLMError(Exception):
     """Safe, user-facing provider failure. Never contains provider response bodies."""
 
-    def __init__(self, message, *, usage=()):
+    def __init__(self, message, *, usage=(), code=None):
         super().__init__(message)
         self.usage = tuple(usage)
+        self.code = code
 
 
 class _ProviderError(Exception):
@@ -396,7 +402,7 @@ def _provider_config(name, model_hint=None, credential=None, allow_env_keys=True
         saved_model if saved_ok else (os.getenv(model_env, "").strip() or default)
     )
     if not key:
-        raise _ProviderError("key not configured", "missing_key")
+        raise _ProviderError("no key connected", "missing_key")
     if any(not 33 <= ord(character) <= 126 for character in key):
         raise _ProviderError("invalid key format", "invalid_key")
     if model not in allowed and not (
@@ -466,10 +472,13 @@ def chat(system: str, user: str, model_hint: str | None = None, credentials=None
         order.remove(preferred)
         order.insert(0, preferred)
     failures = []
+    failure_codes = []
     usage = ()
     for name in order:
         if name in rejected:
-            failures.append(rejected[name])
+            code, failure = rejected[name]
+            failure_codes.append(code)
+            failures.append(failure)
             continue
         try:
             key, model, generate = _provider_config(
@@ -490,11 +499,24 @@ def chat(system: str, user: str, model_hint: str | None = None, credentials=None
                 usage=usage,
             )
         except _ProviderError as error:
-            failures.append(f"{name}: {error} ({error.code})")
+            failure_codes.append(error.code)
+            if error.code == "missing_key":
+                # Never surface the internal code; say what to do instead.
+                failures.append(f"{name}: no key connected")
+            else:
+                failures.append(f"{name}: {error} ({error.code})")
             if error.http_status in (401, 403) or error.code == "invalid_key":
-                rejected[name] = failures[-1]
+                rejected[name] = (error.code, failures[-1])
             usage += error.usage
             remaining = _remaining_after(remaining, error.usage)
             if remaining == 0:
                 break
+    if failure_codes and all(code == "missing_key" for code in failure_codes):
+        # No provider was contacted, so usage stays empty and callers must
+        # not count a provider call for this attempt.
+        raise LLMError(
+            PROVIDER_KEY_REQUIRED_MESSAGE,
+            usage=usage,
+            code=PROVIDER_KEY_REQUIRED_CODE,
+        )
     raise LLMError("All providers unavailable (" + "; ".join(failures) + ").", usage=usage)

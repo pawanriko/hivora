@@ -17,7 +17,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import AuditEntry, Automation, AutomationWebhook
-from .queue import AgentsUnavailable, UnsafeGoal, enqueue_run
+from .queue import AgentsUnavailable, ProviderKeyRequired, UnsafeGoal, enqueue_run
 from .views import user_scope
 
 WINDOW = timedelta(minutes=1)
@@ -143,7 +143,7 @@ class WebhookTrigger(APIView):
                 run = enqueue_run(
                     automation.goal, user=actor, automation=automation, preserve_schedule=True
                 )
-            except (AgentsUnavailable, UnsafeGoal):
+            except (AgentsUnavailable, ProviderKeyRequired, UnsafeGoal):
                 return Response({"detail": "Webhook unavailable."}, status=409)
             hook.window_count += 1
             hook.save(update_fields=["window_start", "window_count"])

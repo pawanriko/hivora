@@ -75,6 +75,11 @@ export function Landing({ onAuth }: { onAuth: (mode: 'signin' | 'signup') => voi
       <section>
         <h1>Turn a goal into <span>an AI workflow.</span></h1>
         <p>Tell Hivora what you need. It assigns tasks to specialist agents and combines their work into one report.</p>
+        <p className="landing-byok">
+          <strong>Free to use with your own free AI provider key.</strong>{' '}
+          Create a free OpenRouter, Groq or Gemini key and add it during setup —
+          a key is required before your first run, and free tiers need no card to start.
+        </p>
         <button type="button" className="landing-primary" onClick={() => onAuth('signup')}>
           Get started <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor"
             strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -97,8 +102,8 @@ export function Landing({ onAuth }: { onAuth: (mode: 'signin' | 'signup') => voi
       </div>
       <div>
         <Icon name="activity" size={26} />
-        <h2>Track your usage</h2>
-        <p>Bring your own Groq, OpenRouter, or Gemini API key and follow token use in your private workspace.</p>
+        <h2>Bring your own free key</h2>
+        <p>Runs use your own free OpenRouter, Groq, or Gemini API key — add it in setup before your first run and follow token use in your private workspace.</p>
       </div>
     </section>
   </main>

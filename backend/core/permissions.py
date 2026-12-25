@@ -33,10 +33,17 @@ def private_responses(get_response):
 
     def middleware(request):
         response = get_response(request)
+        # Enforced (not report-only): the SPA loads only same-origin
+        # scripts/styles/fonts and calls only the same-origin API. Inline
+        # styles stay allowed because the boot shell and React style props
+        # need them; inline scripts do not exist and stay blocked.
         response["Content-Security-Policy"] = (
-            "default-src 'self'; object-src 'none'; base-uri 'none'; "
-            "frame-ancestors 'none'; form-action 'self'; "
-            "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:"
+            "default-src 'self'; script-src 'self'; "
+            "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+            "font-src 'self' data:; connect-src 'self'; "
+            "worker-src 'self' blob:; manifest-src 'self'; "
+            "media-src 'self' blob:; object-src 'none'; base-uri 'none'; "
+            "frame-ancestors 'none'; form-action 'self'"
         )
         if request.path_info.startswith(("/api/", "/admin/")):
             add_never_cache_headers(response)

@@ -120,6 +120,7 @@ test('public signup creates an account and opens the workspace', async ({ page }
   await page.getByRole('button', { name: 'Create account', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Create your workspace' })).toBeVisible()
   await page.getByLabel('Username').fill('taken')
+  await page.getByLabel('Email', { exact: true }).fill('newuser@example.com')
   await page.getByLabel('Password', { exact: true }).fill(password)
   await page.getByLabel('Confirm password', { exact: true }).fill(password)
   await page.getByRole('button', { name: 'Create account', exact: true }).last().click()

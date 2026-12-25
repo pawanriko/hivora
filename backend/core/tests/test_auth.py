@@ -259,7 +259,8 @@ class SessionTests(APITestCase):
             with self.settings(HIVORA_OWNER_USERNAME="reserved"):
                 result = self.client.post(
                     "/api/auth/signup/",
-                    json.dumps({"username": username, "password": password}),
+                    json.dumps({"username": username, "password": password,
+                                "email": f"{username}@example.com"}),
                     content_type="application/json", HTTP_X_CSRFTOKEN=self.token,
                 )
                 self.assertEqual(result.status_code, status)

@@ -29,6 +29,7 @@ export function useWorkflow(watchRun: boolean) {
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [errorCode, setErrorCode] = useState<string | null>(null)
   const [historyLoading, setHistoryLoading] = useState(true)
   const [historyError, setHistoryError] = useState<string | null>(null)
   const roster = useRef<AbortController | null>(null)
@@ -201,12 +202,15 @@ export function useWorkflow(watchRun: boolean) {
     // button into its disabled "Executing…" state.
     setOpening(kind === 'open')
     if (kind === 'write') setBusy(true)
-    setError(null)
+    setError(null); setErrorCode(null)
     try {
       await work(controller.signal)
       return !controller.signal.aborted
     } catch (err) {
-      if (!controller.signal.aborted) setError(message(err))
+      if (!controller.signal.aborted) {
+        setError(message(err))
+        setErrorCode(err instanceof ApiError ? err.code ?? null : null)
+      }
       return false
     } finally {
       if (!controller.signal.aborted) {
@@ -325,7 +329,7 @@ export function useWorkflow(watchRun: boolean) {
     agents, managedAgents, agentsLoading, agentError, reloadManagedAgents, saveAgent,
     run, runs, goal, setGoal, limits, setLimits, retryStep, busy, opening, loading, catalogue, hasMore, loadMoreHistory, error,
     historyLoading, historyError, search, setSearch, statusFilter, setStatusFilter,
-    execute, openRun, rerun, deleteRun, refreshHistory, reloadAgents, decide,
-    clearError: () => setError(null),
+    execute, openRun, rerun, deleteRun, refreshHistory, reloadAgents, decide, errorCode,
+    clearError: () => { setError(null); setErrorCode(null) },
   }
 }

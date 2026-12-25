@@ -1,65 +1,211 @@
-# Hivora Phase 5 — free deployment checklist
+# Hivora v0.16.0 — free deployment & launch checklist
 
-This is a manual guide, not a deployment receipt. Hivora has not been pushed or deployed by this phase. Keep every service on its free plan; if a signup or upgrade asks for a payment card, stop. Availability and account eligibility vary; quotas and model IDs can change. Never enable paid billing just to make a check pass.
+Hivora is a **multi-user** AI workflow workspace, live at
+<https://hivora.onrender.com>. Anyone can sign up (public signup, no invite),
+but **runs use each user's own free AI provider key** (bring-your-own-key):
+server environment keys belong to the owner only, and a new member must add
+an OpenRouter, Groq or Gemini key during onboarding / in Connectors before
+their first run. Free keys are available from all three providers; OpenRouter
+is the recommended default.
+
+Keep every service on its free plan; if a signup or upgrade asks for a
+payment card, stop. Availability and account eligibility vary; quotas and
+model IDs can change. Never enable paid billing just to make a check pass,
+and never put secrets in Git or chat — enter them only in Render.
 
 ## 1. Prepare the source locally
 
-- [ ] Extract the ZIP. Open the inner `Hivora/` directory. It contains `render.yaml`, `build.sh`, `start.sh`, `backend/`, and `frontend/`.
-- [ ] Follow the README's local setup. Install dependencies, migrate, seed agents, bootstrap an owner, and build the frontend. Run the backend and browser tests. Do not use live credentials in the test commands.
-- [ ] Make sure `.env`, SQLite databases, virtual environments, installed packages, test reports and credentials are not tracked. Only blank `.env.example` templates should be committed.
-- [ ] If you decide to deploy, create/connect a Git repository yourself and put the contents of the inner Hivora folder at its root. Push only after your own approval. No application approval record performs a push or deployment.
+- [ ] Work from the repository root (it contains `render.yaml`, `build.sh`,
+  `start.sh`, `backend/`, and `frontend/`).
+- [ ] Follow the README's local setup. Install dependencies, migrate, seed
+  agents, bootstrap an owner, and build the frontend
+  (`cd frontend && npm run build`). Run the backend and Playwright tests.
+  Do not use live credentials in test commands.
+- [ ] Make sure `.env`, SQLite databases, virtual environments, installed
+  packages, test reports and credentials are not tracked. Only blank
+  `.env.example` templates should be committed.
+- [ ] Push/deploy only after explicit approval for that release.
 
 ## 2. Neon — database
 
-1. Open [Neon Console](https://console.neon.tech/), sign up or sign in, and choose the **Free** plan (no billing upgrade or card).
-2. In the Projects view, choose **New Project** / **Create project**. Name it `hivora`. Choose a region near the planned Render service if offered. Keep the initial database and role unless you have a reason to change them.
-3. In the project dashboard choose **Connect**. Select the main/default branch, database, and role. Turn connection pooling off for the direct connection because Hivora performs migrations on startup. Copy the PostgreSQL connection string; retain its TLS options (including `sslmode=require`). This is your `DATABASE_URL`. Store it privately, not in Git or chat.
-4. Confirm the project is Free on the [plan page](https://neon.com/docs/introduction/plans). Check usage periodically. Free compute, storage and transfer have limits, and inactive compute scales to zero. Database health probes may keep compute awake while Render is awake.
+1. Open [Neon Console](https://console.neon.tech/), sign up or sign in, and
+   choose the **Free** plan (no billing upgrade or card).
+2. In the Projects view, choose **New Project** / **Create project**. Name it
+   `hivora`. Choose a region near the planned Render service if offered.
+   Keep the initial database and role unless you have a reason to change them.
+3. In the project dashboard choose **Connect**. Select the main/default
+   branch, database, and role. Turn connection pooling off for the direct
+   connection because Hivora performs migrations on startup. Copy the
+   PostgreSQL connection string; retain its TLS options (including
+   `sslmode=require`). This is your `DATABASE_URL`. Store it privately, not
+   in Git or chat.
+4. Confirm the project is Free on the
+   [plan page](https://neon.com/docs/introduction/plans). Check usage
+   periodically. Free compute, storage and transfer have limits, and
+   inactive compute scales to zero.
 
-## 3. Provider keys (at least one)
+## 3. Provider keys (owner's server keys — members bring their own)
 
-1. In [Groq Console → API Keys](https://console.groq.com/keys), sign in with a free account, create a key, and privately copy it as `GROQ_API_KEY`. Leave the account on the free tier.
-2. In [Google AI Studio → API keys](https://aistudio.google.com/app/apikey), create a key for an eligible free-tier project, without attaching billing. Copy it privately as `GEMINI_API_KEY`.
-3. Either provider is optional individually. Use the currently available free model IDs from the [Groq rate limits](https://console.groq.com/docs/rate-limits) and [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing) pages. The project defaults are `openai/gpt-oss-20b` and `gemini-3.5-flash-lite`. If those are unavailable, the README lists alternative supported IDs. Do not select a paid model/account. The allowlist is not a billing guarantee.
+These environment keys power **only the owner's** runs. Public members add
+their own keys in the app (onboarding → Connect a provider, or Connectors);
+their keys are stored encrypted per user and never shared. Set at least one
+owner key; each is optional individually, leave unused ones blank.
 
-## 4. Render — one free Web Service
+1. **OpenRouter (recommended):** create a free key at
+   <https://openrouter.ai/keys> and set it privately as `OPENROUTER_API_KEY`
+   on Render. Default model `openrouter/free`; do not buy credits — free
+   models only.
+2. **Groq:** in [Groq Console → API Keys](https://console.groq.com/keys),
+   sign in with a free account, create a key, and set it as `GROQ_API_KEY`.
+   Leave the account on the free tier.
+3. **Gemini:** in [Google AI Studio → API keys](https://aistudio.google.com/apikey),
+   create a key for an eligible free-tier project, without attaching
+   billing. Set it as `GEMINI_API_KEY`.
+4. Use currently available free model IDs (see the
+   [Groq rate limits](https://console.groq.com/docs/rate-limits) and
+   [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing) pages).
+   Defaults are `openrouter/free`, `openai/gpt-oss-20b` and
+   `gemini-3.5-flash-lite`. If one is unavailable, the README lists
+   alternative supported IDs. Do not select a paid model/account; the
+   allowlist is not a billing guarantee.
+
+## 4. Public signup, recovery codes & OAuth
+
+- **Public signup is on.** Anyone can create a username/password account
+  from the landing page; each user sees only their own data, and the agent
+  catalogue is read-only for non-owners (only the owner can enable, edit or
+  add agents).
+- **Recovery codes:** password signup shows a one-time recovery code —
+  members must save it. It is the password-reset path if they forget their
+  password (Forgot password → username + recovery code + new password; a
+  fresh code is issued each time). Members can regenerate it from the
+  profile menu. The owner account does not use recovery codes.
+- **Google sign-in (public, optional):** Google Cloud Console → APIs &
+  Services → Credentials → OAuth client ID (Web application), External
+  audience. Authorized redirect URI — exactly:
+  `https://hivora.onrender.com/api/auth/oauth/google/callback/`
+  Then set on Render: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and
+  `HIVORA_OWNER_EMAIL` (the owner's Google email, so that account maps to
+  the owner; everyone else gets their own member account). Until both
+  client vars are set, the Google button stays disabled.
+- **GitHub sign-in (public, optional):** GitHub Settings → Developer
+  settings → OAuth Apps → New OAuth App. Authorization callback URL —
+  exactly: `https://hivora.onrender.com/api/auth/oauth/github/callback/`
+  Then set on Render: `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and
+  `HIVORA_OWNER_GITHUB_USERNAME` (the owner's GitHub username; everyone
+  else gets their own member account). Until both client vars are set, the
+  GitHub button stays disabled.
+- **Account email (optional):** `EMAIL_HOST`, `EMAIL_PORT`,
+  `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS` /
+  `EMAIL_USE_SSL`, `DEFAULT_FROM_EMAIL` and `HIVORA_PUBLIC_BASE_URL` enable
+  verification / password-reset email. Until `EMAIL_HOST` is set, those
+  emails are dropped with a log warning and nothing breaks — recovery codes
+  above remain the reset path.
+
+## 5. Render — one free Web Service
 
 ### Blueprint method
 
-1. Open [Render Dashboard](https://dashboard.render.com/), sign in, and choose **New → Blueprint**.
-2. Connect the Git provider and choose the repository and branch containing `render.yaml` at the root.
-3. Give the Blueprint a name, review the proposed resources, and confirm **one web service**, `hivora`, Python runtime, **Free** plan. Do not accept any paid resource, additional disk, database or worker.
-4. Enter the prompted environment variables privately: `DATABASE_URL` from Neon; a chosen `HIVORA_OWNER_USERNAME`; `HIVORA_OWNER_PASSWORD` (at least 12 characters, Django password validators apply); and the free provider keys you have. Set unused provider keys blank. If the form requires both keys, use the manual Web Service method instead and omit the unused provider.
-5. Render generates `DJANGO_SECRET_KEY`. The Blueprint pins Python and Node and sets `DJANGO_DEBUG=false`. Render supplies its own hostname; extra hostnames/origins are unnecessary on the default HTTPS domain.
-6. Review the Free plan and then choose **Deploy Blueprint** / **Apply** only when you want to deploy. Do not add a payment method. Watch the build and startup logs. The build does not require either provider key to make a request.
+1. Open [Render Dashboard](https://dashboard.render.com/), sign in, and
+   choose **New → Blueprint**.
+2. Connect the Git provider and choose the repository and branch containing
+   `render.yaml` at the root.
+3. Give the Blueprint a name, review the proposed resources, and confirm
+   **one web service**, `hivora`, Python runtime, **Free** plan. Do not
+   accept any paid resource, additional disk, database or worker.
+4. Enter the prompted environment variables privately: `DATABASE_URL` from
+   Neon; `HIVORA_OWNER_USERNAME`; `HIVORA_OWNER_PASSWORD` (at least 12
+   characters, Django password validators apply); whichever owner provider
+   keys you have (§3); and the optional OAuth/email vars (§4) — leave any
+   you are not using blank.
+5. Render generates `DJANGO_SECRET_KEY`. The Blueprint pins Python and Node
+   and sets `DJANGO_DEBUG=false`. Render supplies its own hostname; extra
+   hostnames/origins are unnecessary on the default HTTPS domain.
+6. Review the Free plan, then **Deploy Blueprint** / **Apply** only when you
+   want to deploy. Do not add a payment method. Watch build/startup logs.
 
 ### Manual Web Service method (alternative)
 
-1. In the dashboard choose **New → Web Service**, connect the repo, select the branch, name and region, and choose **Python** runtime.
-2. Leave Root Directory empty (repository root). Enter Build Command: `bash build.sh`; Start Command: `bash start.sh`. Choose **Free** instance type.
-3. In Environment add the same settings from the Blueprint. Generate a strong `DJANGO_SECRET_KEY` (use Render's generator if offered), set `PYTHON_VERSION=3.12.16`, `NODE_VERSION=24.24.0`, `DJANGO_DEBUG=false`, `DATABASE_URL`, owner username/password, and whichever provider keys you have. Optional model overrides use README's allowlist. Do not put secrets in `VITE_API_URL` or other Vite variables.
-4. In Advanced/Health Check, set **Health Check Path** to `/api/health/`. Use the default Render HTTPS URL. Only if you later add your own domain, set explicit `ALLOWED_HOSTS` (hostnames) and `CSRF_TRUSTED_ORIGINS` (full HTTPS origins).
-5. Confirm Free, then choose **Deploy Web Service** / **Create Web Service**. Do not use a paid pre-deploy command.
+1. **New → Web Service**, connect the repo, select the branch, name and
+   region, choose **Python** runtime.
+2. Leave Root Directory empty (repository root). Build Command:
+   `bash build.sh`; Start Command: `bash start.sh`. Choose **Free**.
+3. In Environment add the same settings as the Blueprint. Generate a strong
+   `DJANGO_SECRET_KEY` (Render's generator if offered), set
+   `PYTHON_VERSION=3.12.16`, `NODE_VERSION=24.24.0`, `DJANGO_DEBUG=false`,
+   `DATABASE_URL`, owner username/password, owner provider keys, and any
+   optional OAuth/email vars. Do not put secrets in `VITE_API_URL` or other
+   Vite variables.
+4. In Advanced/Health Check, set **Health Check Path** to `/api/health/`.
+   Use the default Render HTTPS URL. Only if you later add your own domain,
+   set explicit `ALLOWED_HOSTS` (hostnames) and `CSRF_TRUSTED_ORIGINS`
+   (full HTTPS origins) — and update the OAuth redirect URIs in §4 to match.
+5. Confirm Free, then **Deploy Web Service** / **Create Web Service**. Do
+   not use a paid pre-deploy command.
 
-## 5. Check scripts and validate the app
+## 6. Validate after deploy
 
-The Blueprint invokes `build.sh` → installs pinned Python dependencies and locked npm dependencies, builds React with same-origin `/api`, and runs Django collectstatic. `start.sh` → migrates, seeds missing agents without overwriting edits, bootstraps the owner if absent, and starts Gunicorn with one worker/four threads on Render's port. WhiteNoise serves the built app. Migrations are intentionally in startup; no paid pre-deploy step.
+`build.sh` installs pinned Python + locked npm dependencies, builds React
+with same-origin `/api`, and runs Django collectstatic. `start.sh` migrates
+(including the OAuth/member-agent migrations), seeds missing agents without
+overwriting edits, bootstraps the owner if absent, and starts Gunicorn
+(one worker / four threads) on Render's port. WhiteNoise serves the built
+app. Migrations intentionally run at startup; no paid pre-deploy step.
 
-- [ ] Wait for a successful build/start. Open your service's HTTPS URL; the sign-in page should appear.
-- [ ] Open `/api/health/` anonymously. Expect HTTP 200 and `{"status":"ok","db":true,"groq_configured":true,"gemini_configured":false}` for only a configured Groq key (the flags reflect actual key presence). HTTP 503 with `db:false` means the DB is unavailable. Health does not check provider validity.
-- [ ] Log in with the chosen owner credentials. On Providers, select the configured provider and click its check button **once**. Check model, elapsed time, reported tokens or “not reported,” and any safe error code/status. This consumes one small real request. Do not hammer the button.
-- [ ] Enter a small harmless goal, e.g. “Write three bullet notes explaining database normalization.” Execute once, watch live task updates, check inspector/history token counts, and download JSON and Markdown.
-- [ ] Inspect Audit log for the login, run creation and terminal event. Record an approval only if one exists and you intend to mark it; it cannot execute an external action.
-- [ ] After initial bootstrap, remove `HIVORA_OWNER_PASSWORD` from the Render environment; existing credentials remain hashed in the database. Keep the username, secret key, DB URL, and chosen provider keys.
-- [ ] Monitor Render and Neon free quotas and provider rate limits. Never upgrade or attach a card to bypass quotas. Render may spin down after 15 minutes without inbound traffic; a cold start can take around a minute. Restarted jobs can fail, and expired leases are recorded as failed rather than silently replayed. Open an unfinished run to resume queue processing; rerun explicitly if needed.
+- [ ] Wait for a successful build/start. Open
+  <https://hivora.onrender.com> — the public landing page should appear,
+  stating Hivora is free with your own free provider key.
+- [ ] Open `/api/health/` anonymously. Expect HTTP 200, e.g.
+  `{"status":"ok","version":"0.16.0","db":true}`
+  (flags reflect which **owner** keys are set). HTTP 503 with
+  `"status":"degraded","db":false` means the DB is unavailable. Health does
+  not check provider validity.
+- [ ] Owner: sign in, open Providers, and check the configured provider
+  **once**. Verify model, elapsed time, reported tokens or “not reported,”
+  and any safe error code/status. This consumes one small real request.
+- [ ] Owner run: enter a small harmless goal, e.g. “Write three bullet
+  notes explaining database normalization.” Execute once, watch live task
+  updates, check token counts, and download JSON and Markdown.
+- [ ] **Public member flow (the launch check):** in a private window, sign
+  up as a new member, save the recovery code, finish onboarding, and add a
+  free key via the “Get a free OpenRouter key” link (or Groq/Gemini).
+  Confirm the key tests OK, the tour's Agents step says *browse* (not
+  enable/edit/add), and a first run completes. Also confirm the member sees
+  only their own runs/automations, and that running **without** a key shows
+  the friendly “Add a free provider key…” message with a Connectors button
+  (not raw `missing_key` jargon).
+- [ ] If OAuth vars are set: test Google and GitHub sign-in with the owner
+  account **and** a separate member account. If they are not set, confirm
+  both buttons are disabled with no error.
+- [ ] Recovery: sign out, use Forgot password with the member's recovery
+  code, set a new password, and save the newly issued code.
+- [ ] Create/run one automation as the member; check Audit log shows only
+  that member's activity.
+- [ ] After initial owner bootstrap, remove `HIVORA_OWNER_PASSWORD` from
+  the Render environment; existing credentials remain hashed in the DB.
+  Keep the username, secret key, DB URL, and chosen provider keys.
+- [ ] Monitor Render/Neon free quotas and provider rate limits. Never
+  upgrade or attach a card to bypass quotas.
 
-Official references: [Render Blueprints](https://render.com/docs/blueprint-spec), [Free web services](https://render.com/docs/free), [Health checks](https://render.com/docs/health-checks), [Neon plans](https://neon.com/docs/introduction/plans), [Neon connection strings](https://neon.com/docs/connect/connect-from-any-app). Dashboard wording may vary. Stop if the no-card route is not available for your account.
+## 7. Render free-tier sleep — set expectations
 
+- The free web service **spins down after ~15 minutes without inbound
+  traffic**; the next visit cold-starts and can take around a minute
+  (landing page and first API call are slow, then normal). This is
+  expected, not an outage — check `/api/health/` before debugging.
+- **Scheduled automations only fire while the service is awake.** A daily
+  automation set for a time when nobody has visited recently may run late
+  (on next wake) or be missed for that slot. Tell members schedules are
+  best-effort on free hosting; a keep-warm ping is optional and trades
+  free-tier hours, so only add one deliberately.
+- Restarted/interrupted jobs can fail; expired leases are recorded as
+  failed rather than silently replayed. Open an unfinished run to resume
+  queue processing; rerun explicitly if needed.
 
-## Phase 6 additions (OpenRouter, OAuth, automations)
-
-- [ ] Optional OpenRouter: create a free key at openrouter.ai/keys, set `OPENROUTER_API_KEY` on Render (never in Git/chat). Default model `openrouter/free`; do not buy credits for free models.
-- [ ] Optional Google sign-in (External audience, In production): Google Cloud Console → APIs & Services → Credentials → OAuth client ID (Web application). Authorized redirect URI: `https://hivora.onrender.com/api/auth/oauth/google/callback/`. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `HIVORA_OWNER_EMAIL` (your Google email) on Render.
-- [ ] Optional GitHub sign-in: GitHub Settings → Developer settings → OAuth Apps → New OAuth App. Authorization callback URL: `https://hivora.onrender.com/api/auth/oauth/github/callback/`. Set `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and `HIVORA_OWNER_GITHUB_USERNAME` on Render.
-- [ ] Migrations including `0011_oauth_and_member_agents` run automatically in `start.sh` on deploy.
-- [ ] After deploy, verify `/api/health/` shows `openrouter_configured`, test Google/GitHub sign-in with the owner and a separate member account, and create/run one automation.
+Official references: [Render Blueprints](https://render.com/docs/blueprint-spec),
+[Free web services](https://render.com/docs/free),
+[Health checks](https://render.com/docs/health-checks),
+[Neon plans](https://neon.com/docs/introduction/plans),
+[Neon connection strings](https://neon.com/docs/connect/connect-from-any-app).
+Dashboard wording may vary. Stop if the no-card route is not available for
+your account.

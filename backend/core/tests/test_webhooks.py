@@ -12,6 +12,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
 from core.models import Agent, AuditEntry, Automation, AutomationWebhook, Run
+from core.tests import give_saved_key
 
 
 @override_settings(HIVORA_OWNER_USERNAME="owner")
@@ -19,6 +20,7 @@ class WebhookTests(APITestCase):
     @classmethod
     def setUpTestData(cls):
         cls.alice = get_user_model().objects.create_user(username="alice")
+        give_saved_key(cls.alice)
         cls.bob = get_user_model().objects.create_user(username="bob")
         cls.owner = get_user_model().objects.create_user(username="owner", is_staff=True)
         cls.workflow = Automation.objects.create(

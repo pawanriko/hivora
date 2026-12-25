@@ -20,7 +20,7 @@ from rest_framework.views import APIView
 
 from . import llm
 from .audit import record_automation
-from .llm import clean_text
+from .llm import PROVIDER_KEY_REQUIRED_MESSAGE, clean_text
 from .models import Agent, Automation
 from .provider_keys import (
     any_provider_configured,
@@ -28,9 +28,9 @@ from .provider_keys import (
     profile_context,
     saved_credentials,
 )
-from .queue import next_run_time
+from .queue import ProviderKeyRequired, next_run_time
 from .serializers import _CREDENTIAL, AutomationSerializer
-from .views import user_scope
+from .views import PostUserRateThrottle, user_scope
 
 MAX_MESSAGE_CHARS = 4000
 _PROVIDER_KEYS = ("GROQ_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY")
@@ -397,6 +397,9 @@ def _clarify_reply(automation):
 class AutomationChat(APIView):
     """POST {message, automation_id?} -> create/edit/clarify, labeled by mode."""
 
+    throttle_classes = (PostUserRateThrottle,)
+    throttle_scope = "automation_chat"
+
     def post(self, request):
         data = request.data
         if not isinstance(data, dict) or set(data) - {"message", "automation_id", "idempotency_key"}:
@@ -494,6 +497,25 @@ class AutomationChat(APIView):
                 }
             )
 
+        # model="auto" means the default provider chain, stored blank.
+        if isinstance(fields.get("model"), str) and fields["model"].strip().lower() == "auto":
+            fields["model"] = ""
+        # Without a usable key an enabled automation can only fail, so
+        # create/keep it disabled and say so in the reply and warning.
+        warning = None
+        wants_enabled = fields.get(
+            "enabled", automation.enabled if automation else True
+        )
+        if wants_enabled and not _provider_configured(request.user):
+            fields["enabled"] = False
+            warning = (
+                "Saved disabled because no provider key is connected. "
+                + PROVIDER_KEY_REQUIRED_MESSAGE
+            )
+            changes = [
+                change for change in changes
+                if not change.startswith("enabled:")
+            ] + ["enabled: false (no provider key connected)"]
         serializer = AutomationSerializer(
             automation, data=fields, context={"request": request}, partial=action == "update"
         )
@@ -539,16 +561,22 @@ class AutomationChat(APIView):
                 )
             else:
                 reply = "Updated — " + "; ".join(changes) + "."
+        if warning:
+            reply = reply.rstrip() + " " + warning
+        payload = {
+            "reply": note + reply,
+            "mode": mode,
+            "provider": provider,
+            "model": model,
+            "action": "created" if action == "create" else "updated",
+            "automation": AutomationSerializer(saved).data,
+            "changes": changes,
+        }
+        if warning:
+            payload["warning"] = warning
+            payload["code"] = ProviderKeyRequired.code
         return Response(
-            {
-                "reply": note + reply,
-                "mode": mode,
-                "provider": provider,
-                "model": model,
-                "action": "created" if action == "create" else "updated",
-                "automation": AutomationSerializer(saved).data,
-                "changes": changes,
-            },
+            payload,
             status=(
                 status.HTTP_201_CREATED if action == "create" else status.HTTP_200_OK
             ),

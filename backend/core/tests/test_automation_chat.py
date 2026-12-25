@@ -67,8 +67,12 @@ class AutomationChatTests(TestCase):
         self.assertEqual(automation["name"], "Daily Tech")
         self.assertEqual(automation["trigger"], "daily")
         self.assertEqual(automation["steps"], ["researcher"])
-        self.assertTrue(automation["enabled"])
-        self.assertIsNotNone(automation["next_run_at"])
+        # No provider key: created disabled with a clear warning instead
+        # of scheduling runs that can only fail.
+        self.assertFalse(automation["enabled"])
+        self.assertIsNone(automation["next_run_at"])
+        self.assertEqual(data["code"], "provider_key_required")
+        self.assertIn("Connect a free provider key", data["reply"])
         self.assertTrue(Automation.objects.filter(pk=automation["id"]).exists())
         self.assertTrue(
             AuditEntry.objects.filter(event="automation_created").exists()
@@ -107,7 +111,9 @@ class AutomationChatTests(TestCase):
         self.assertFalse(disabled.json()["automation"]["enabled"])
         self.assertIsNone(disabled.json()["automation"]["next_run_at"])
         enabled = self.chat("Chalu karo", created["id"])
-        self.assertTrue(enabled.json()["automation"]["enabled"])
+        # Enabling without a provider key keeps it disabled, with a warning.
+        self.assertFalse(enabled.json()["automation"]["enabled"])
+        self.assertEqual(enabled.json()["code"], "provider_key_required")
 
         goal = self.chat(
             "Goal badal ke: weekly DBMS revision notes with practice questions",

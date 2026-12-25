@@ -12,6 +12,7 @@ from . import llm, planning, routing
 from .budgets import BudgetExceeded, budget_problem, remaining_tokens
 from .models import USAGE_FIELDS, Agent, ApprovalItem, Run, Task
 from .provider_keys import (
+    any_provider_configured,
     env_keys_allowed,
     owner_user,
     profile_context,
@@ -73,19 +74,29 @@ def _context(tasks):
 def _account(run_id, token, task, response, credentials):
     """Commit receipts before output validation, never from a pool thread."""
     # Older adapters supplied fields directly. Never count both representations.
+    # An exception without receipts made no provider call (e.g. no key
+    # connected), so it must not inflate usage_calls.
     receipts = getattr(response, "usage", ()) or (
-        (
-            getattr(response, "prompt_tokens", None),
-            getattr(response, "completion_tokens", None),
-        ),
+        ()
+        if isinstance(response, Exception)
+        else (
+            (
+                getattr(response, "prompt_tokens", None),
+                getattr(response, "completion_tokens", None),
+            ),
+        )
     )
     with owned_run(run_id, token) as run:
-        for row in (task, run):
-            row.add_usage(receipts)
-            row.save(update_fields=USAGE_FIELDS)
+        if receipts:
+            for row in (task, run):
+                row.add_usage(receipts)
+                row.save(update_fields=USAGE_FIELDS)
     # Throw only after leaving the atomic block so the final receipt survives.
     if reason := budget_problem(run):
-        if isinstance(response, llm.LLMError) and str(response).startswith("All providers unavailable ("):
+        if isinstance(response, llm.LLMError) and (
+            str(response).startswith("All providers unavailable (")
+            or getattr(response, "code", None) == llm.PROVIDER_KEY_REQUIRED_CODE
+        ):
             reason += " " + str(response)
         raise BudgetExceeded(reason)
     if run.capped:
@@ -260,6 +271,16 @@ def execute_run(run_id, token):
             raise planning.PlanningError("Orchestrator is disabled or missing.")
         goal = run.goal
         run_user = run.user
+        # Preflight (also covers runs queued before a key was removed, and
+        # approval/retry resumes): fail fast with a clear message and zero
+        # counted provider calls instead of planning around a missing key.
+        # Legacy runs (pre-multi-user) belong to the owner.
+        actor = run_user if run_user is not None else owner_user()
+        if not any_provider_configured(actor):
+            raise llm.LLMError(
+                llm.PROVIDER_KEY_REQUIRED_MESSAGE,
+                code=llm.PROVIDER_KEY_REQUIRED_CODE,
+            )
         steps_snapshot = list(run.steps_snapshot or [])
         provider_model = run.provider_model or None
         gates = set(run.approval_snapshot)
@@ -290,8 +311,6 @@ def execute_run(run_id, token):
     def account_lead(response):
         _account(run_id, token, lead, response, credentials)
 
-    # Legacy runs (pre-multi-user) belong to the owner.
-    actor = run_user if run_user is not None else owner_user()
     credentials = llm.RunCredentials(saved_credentials(actor), remaining_tokens=remaining_tokens(run))
     profile = profile_context(actor)
     allow_env = env_keys_allowed(actor)

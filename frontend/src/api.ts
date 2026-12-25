@@ -15,18 +15,55 @@ let csrfToken = ''
 
 export class ApiError extends Error {
   readonly status: number
+  /** Machine-readable backend code, e.g. 'provider_key_required'. */
+  readonly code?: string
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code?: string) {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.code = code
   }
+}
+
+/** True when an error means "connect a provider key first" (any spelling). */
+export function isProviderKeyRequired(error: unknown): boolean {
+  if (error instanceof ApiError &&
+    (error.code === 'provider_key_required' || error.code === 'missing_key')) return true
+  const text = error instanceof Error ? error.message : String(error ?? '')
+  return /provider_key_required|missing_key/.test(text)
+}
+
+export const PROVIDER_KEY_REQUIRED_MESSAGE =
+  'Add a free provider key to run this workflow. Hivora is free to use with ' +
+  'your own OpenRouter, Groq or Gemini key — connect one in Connectors, then retry.'
+
+function errorCode(data: unknown): string | undefined {
+  if (!data || typeof data !== 'object') return undefined
+  const row = data as Record<string, unknown>
+  if (typeof row.code === 'string' && row.code) return row.code
+  const nested = row.error
+  if (nested && typeof nested === 'object' &&
+    typeof (nested as Record<string, unknown>).code === 'string') {
+    return (nested as Record<string, unknown>).code as string
+  }
+  return undefined
 }
 
 function errorMessage(status: number, data: unknown): string {
   if (status === 401) return 'Invalid username or password.'
-  const detail = data && typeof data === 'object' && 'detail' in data &&
-    typeof data.detail === 'string' ? data.detail : ''
+  const code = errorCode(data)
+  const nested = data && typeof data === 'object' && 'error' in data &&
+    data.error && typeof data.error === 'object' &&
+    typeof (data.error as Record<string, unknown>).message === 'string'
+    ? (data.error as Record<string, unknown>).message as string : ''
+  const detail = (data && typeof data === 'object' && 'detail' in data &&
+    typeof data.detail === 'string' ? data.detail : '') || nested
+  if (code === 'provider_key_required' || code === 'missing_key') {
+    // Prefer the backend's human message; never surface bare code jargon.
+    return detail && !/provider_key_required|missing_key/.test(detail)
+      ? detail : PROVIDER_KEY_REQUIRED_MESSAGE
+  }
   if (status === 403 && /csrf/i.test(detail)) {
     return 'Security token expired (CSRF). Reload the page and try again — your session may still be valid.'
   }
@@ -91,12 +128,15 @@ async function request(
       const detail = data && typeof data === 'object' && 'detail' in data &&
         typeof data.detail === 'string' ? data.detail : ''
       const csrfFailure = /csrf/i.test(detail)
-      if ((response.status === 401 || response.status === 403) && !csrfFailure &&
+      const code = errorCode(data)
+      // A missing provider key is not a dead session, even on HTTP 403.
+      const keyRequired = code === 'provider_key_required' || code === 'missing_key'
+      if ((response.status === 401 || response.status === 403) && !csrfFailure && !keyRequired &&
           !path.startsWith('/auth/') && token && token === csrfToken && !signal?.aborted) {
         csrfToken = ''
         window.dispatchEvent(new Event(sessionExpired))
       }
-      throw new ApiError(response.status, errorMessage(response.status, data))
+      throw new ApiError(response.status, errorMessage(response.status, data), code)
     }
     if (data === null) throw new ApiError(response.status, invalidData)
     return data
@@ -302,7 +342,6 @@ export const api = {
   regenerate: async () => recoveryCode(await request('/auth/regenerate/', undefined, {})),
   signup: (username: string, password: string, email?: string, signal?: AbortSignal) =>
     auth('signup', signal, email ? { username, password, email } : { username, password }),
-  logout: (signal?: AbortSignal) => auth('logout', signal, {}),
   async requestPasswordReset(identifier: string): Promise<string> {
     const data = await request('/auth/password-reset/request/', undefined, { identifier })
     if (!data || typeof data !== 'object' || !('detail' in data) ||
@@ -332,6 +371,7 @@ export const api = {
       email_verified: 'email_verified' in data && data.email_verified === true,
     }
   },
+  logout: (signal?: AbortSignal) => auth('logout', signal, {}),
   async templates(signal?: AbortSignal): Promise<CrewTemplate[]> {
     const data = await request('/templates/', signal)
     if (!Array.isArray(data) || !data.every(isTemplate)) throw new ApiError(200, invalidData)

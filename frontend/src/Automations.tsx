@@ -1,7 +1,7 @@
 import { Webhook } from './Webhook'
 import { Skeleton } from './Skeleton'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { api } from './api'
+import { api, ApiError, isProviderKeyRequired, PROVIDER_KEY_REQUIRED_MESSAGE } from './api'
 import { CrewGallery } from './CrewGallery'
 import { emptyLimits, LimitFields, limitsFrom, parseLimits } from './RunLimits'
 import { Icon } from './Icon'
@@ -31,11 +31,12 @@ function when(value: string | null) {
   return value ? new Date(value).toLocaleString() : '—'
 }
 
-export function Automations({ agents, onRun, showCrews, onCloseCrews }: {
+export function Automations({ agents, onRun, showCrews, onCloseCrews, onOpenConnectors }: {
   showCrews: boolean
   onCloseCrews: () => void
   agents: Agent[]
   onRun: (runId: number) => void
+  onOpenConnectors?: () => void
 }) {
   const [items, setItems] = useState<Automation[] | null>(null)
   const [limits, setLimits] = useState(emptyLimits)
@@ -47,6 +48,7 @@ export function Automations({ agents, onRun, showCrews, onCloseCrews }: {
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null)
   const pending = saving
   const [error, setError] = useState('')
+  const [errorCode, setErrorCode] = useState<string | null>(null)
   const [notice, setNotice] = useState('')
   const specialists = agents.filter(agent => agent.slug !== 'orchestrator')
 
@@ -144,13 +146,14 @@ export function Automations({ agents, onRun, showCrews, onCloseCrews }: {
 
   async function runNow(item: Automation) {
     if (runningId !== null) return
-    setRunningId(item.id); setError(''); setNotice('')
+    setRunningId(item.id); setError(''); setErrorCode(null); setNotice('')
     try {
       const run = await api.runAutomation(item.id)
       setNotice(`“${item.name}” started — run #${run.id} will open in Workflow.`)
       onRun(run.id)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not start the automation.')
+      setErrorCode(err instanceof ApiError ? err.code ?? null : null)
     } finally { setRunningId(null) }
   }
 
@@ -214,7 +217,13 @@ export function Automations({ agents, onRun, showCrews, onCloseCrews }: {
           Enabled
         </label>
       </div>
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert">
+        {errorCode === 'provider_key_required' || isProviderKeyRequired(error)
+          ? <>{/provider_key_required|missing_key/.test(error) ? PROVIDER_KEY_REQUIRED_MESSAGE : error}{' '}
+              {onOpenConnectors && <button type="button" onClick={onOpenConnectors}>
+                Add a free key in Connectors</button>}</>
+          : error}
+      </p>}
       {notice && <p role="status">{notice}</p>}
       <div className="auto-actions">
         <button type="submit" disabled={pending}>

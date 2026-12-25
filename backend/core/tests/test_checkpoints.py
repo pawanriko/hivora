@@ -9,6 +9,7 @@ from rest_framework.test import APITestCase
 
 from core import llm, queue
 from core.models import Agent, AuditEntry, Automation, Run, Task
+from core.tests import give_saved_key
 from core.tests.test_execution import PASSED, REJECTED, SYNTHESIS, plan
 
 
@@ -22,6 +23,7 @@ class CheckpointTests(APITestCase):
     def setUpTestData(cls):
         users = get_user_model().objects
         cls.alice = users.create_user(username="alice")
+        give_saved_key(cls.alice)
         cls.bob = users.create_user(username="bob")
         cls.owner = users.create_user(username="owner", is_staff=True)
         Agent.for_user(cls.alice)
@@ -187,7 +189,7 @@ class CheckpointTests(APITestCase):
 
     def test_retry_synthesis_only_does_not_repeat_plan_or_specialists(self):
         self.start(["researcher"])
-        run = self.work(answer("Source"), llm.LLMError("Temporary"))
+        run = self.work(answer("Source"), llm.LLMError("Temporary", usage=((None, None),)))
         lead = run.tasks.get(status="failed")
         self.assertEqual(lead.agent.slug, "orchestrator")
         result = self.client.post(self.url + f"tasks/{lead.pk}/retry/", {})

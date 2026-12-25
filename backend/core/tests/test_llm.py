@@ -121,11 +121,17 @@ class ProviderTests(unittest.TestCase):
             llm.chat("s", "u", "https://attacker.invalid")
         open_request.assert_not_called()
 
-    @patch.dict(os.environ, {"GROQ_API_KEY": "", "GEMINI_API_KEY": ""})
+    @patch.dict(
+        os.environ,
+        {"GROQ_API_KEY": "", "GEMINI_API_KEY": "", "OPENROUTER_API_KEY": ""},
+    )
     @patch("core.llm._open")
     def test_missing_keys_do_not_make_requests(self, open_request):
-        with self.assertRaisesRegex(llm.LLMError, "key not configured"):
+        with self.assertRaises(llm.LLMError) as caught:
             llm.chat("s", "u")
+        self.assertEqual(str(caught.exception), llm.PROVIDER_KEY_REQUIRED_MESSAGE)
+        self.assertEqual(caught.exception.code, "provider_key_required")
+        self.assertEqual(caught.exception.usage, ())
         open_request.assert_not_called()
 
     @patch("core.llm._open")

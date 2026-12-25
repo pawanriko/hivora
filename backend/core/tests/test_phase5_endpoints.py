@@ -14,7 +14,7 @@ from core.models import Agent, ApprovalItem, Run, Task
 
 
 class HealthTests(APITestCase):
-    def test_health_reports_configuration_without_contacting_providers(self):
+    def test_health_reports_readiness_without_provider_configuration(self):
         key = secrets.token_urlsafe(32)
         for groq, gemini in (("", ""), (key, " "), ("", key), (key, key)):
             config = {"GROQ_API_KEY": groq, "GEMINI_API_KEY": gemini}
@@ -28,8 +28,8 @@ class HealthTests(APITestCase):
                 data = response.json()
                 self.assertEqual(data["status"], "ok")
                 self.assertIs(data["db"], True)
-                self.assertIs(data["groq_configured"], bool(groq.strip()))
-                self.assertIs(data["gemini_configured"], bool(gemini.strip()))
+                # Public health must not disclose provider configuration.
+                self.assertEqual(set(data), {"status", "version", "db"})
                 self.assertNotIn(key, response.content.decode())
                 network.assert_not_called()
 
@@ -41,8 +41,7 @@ class HealthTests(APITestCase):
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.json()["status"], "degraded")
         self.assertIs(response.json()["db"], False)
-        self.assertIsInstance(response.json()["groq_configured"], bool)
-        self.assertIsInstance(response.json()["gemini_configured"], bool)
+        self.assertEqual(set(response.json()), {"status", "version", "db"})
         self.assertNotIn("private error text", response.content.decode())
 
 

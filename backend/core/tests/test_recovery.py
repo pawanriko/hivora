@@ -20,7 +20,10 @@ class RecoveryTests(APITestCase):
 
     def signup(self, username):
         response = self.client.post(
-            AUTH + "signup/", {"username": username, "password": OLD}, format="json"
+            AUTH + "signup/",
+            {"username": username, "password": OLD,
+             "email": f"{username}@example.com"},
+            format="json",
         )
         self.assertIn("no-store", response["Cache-Control"])
         return response.json()["recovery_code"]

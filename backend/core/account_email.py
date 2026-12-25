@@ -102,7 +102,12 @@ def make_token(user, purpose):
 
 def user_for_token(token, purpose):
     """Resolve a token to its user, or None if invalid/expired/stale."""
-    if not isinstance(token, str) or not token or len(token) > 512:
+    if (
+        not isinstance(token, str)
+        or not token
+        or len(token) > 512
+        or any(0xD800 <= ord(char) <= 0xDFFF for char in token)
+    ):
         return None
     max_age = RESET_MAX_AGE if purpose == "reset" else VERIFY_MAX_AGE
     try:

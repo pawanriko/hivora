@@ -6,6 +6,7 @@ from rest_framework.test import APIClient, APITestCase
 
 from core.models import Agent, AuditEntry, Automation, Run
 from core.planning import plan_from_steps
+from core.tests import give_saved_key
 
 LIST = "/api/templates/"
 CLONE = LIST + "research/clone/"
@@ -16,6 +17,7 @@ class CrewTests(APITestCase):
     @classmethod
     def setUpTestData(cls):
         cls.alice = get_user_model().objects.create_user(username="alice")
+        give_saved_key(cls.alice)
         cls.bob = get_user_model().objects.create_user(username="bob")
         cls.owner = get_user_model().objects.create_user(username="owner", is_staff=True)
 

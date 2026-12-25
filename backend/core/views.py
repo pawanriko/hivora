@@ -6,32 +6,65 @@ from django.utils import timezone
 from rest_framework import generics, serializers, status
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from . import __version__
-from .audit import record_agent, record_automation, record_decision, record_run_finished, record_retry
+from .audit import (
+    record_agent,
+    record_automation,
+    record_decision,
+    record_retry,
+    record_run_finished,
+)
 from .budgets import budget_problem
+from .llm import PROVIDER_KEY_REQUIRED_MESSAGE
 from .models import Agent, ApprovalItem, Automation, Run, Task
 from .permissions import IsOwner, is_owner
-from .provider_keys import owner_user, provider_configured
 from .queue import (
     AgentsUnavailable,
+    ProviderKeyRequired,
     UnsafeGoal,
     enqueue_due_automations,
     enqueue_run,
+    has_usable_provider_key,
     kick_worker,
     next_run_time,
 )
 from .serializers import (
     AgentSerializer,
-    ApprovalSerializer,
     ApprovalEditSerializer,
+    ApprovalSerializer,
     AutomationSerializer,
     ManagedAgentSerializer,
     RunDetailSerializer,
     RunInputSerializer,
     RunSummarySerializer,
 )
+
+
+class PostUserRateThrottle(ScopedRateThrottle):
+    """Per-user throttle for creation POSTs only; reads stay unthrottled.
+
+    The rate comes from REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"] under the
+    view's ``throttle_scope``. Authenticated users are keyed by account, so
+    one user cannot spend another user's allowance.
+    """
+
+    def allow_request(self, request, view):
+        if request.method != "POST":
+            return True
+        return super().allow_request(request, view)
+
+
+def provider_key_required_response():
+    return Response(
+        {
+            "detail": PROVIDER_KEY_REQUIRED_MESSAGE,
+            "code": ProviderKeyRequired.code,
+        },
+        status=status.HTTP_409_CONFLICT,
+    )
 
 
 class HealthView(APIView):
@@ -46,15 +79,14 @@ class HealthView(APIView):
                 cursor.fetchone()
         except DatabaseError:
             db = False
-        configured = provider_configured(owner_user()) if db else {}
+        # Public endpoint: readiness only. Provider configuration is
+        # per-user state and stays behind authentication (the frontend
+        # reads it from the provider-connections list, not from here).
         return Response(
             {
                 "status": "ok" if db else "degraded",
                 "version": __version__,
                 "db": db,
-                "groq_configured": bool(configured.get("groq")),
-                "gemini_configured": bool(configured.get("gemini")),
-                "openrouter_configured": bool(configured.get("openrouter")),
             },
             status=status.HTTP_200_OK if db else status.HTTP_503_SERVICE_UNAVAILABLE,
         )
@@ -161,6 +193,8 @@ def queue_response(goal, user=None, automation=None, *, budget=None, source_run=
             )
             result = detailed_runs().get(pk=run.pk)
             data = RunDetailSerializer(result).data
+    except ProviderKeyRequired:
+        return provider_key_required_response()
     except UnsafeGoal as exc:
         return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
     except AgentsUnavailable as exc:
@@ -171,6 +205,8 @@ def queue_response(goal, user=None, automation=None, *, budget=None, source_run=
 
 
 class RunList(APIView):
+    throttle_classes = (PostUserRateThrottle,)
+    throttle_scope = "run_create"
     def get(self, request):
         params = RunPage(data=request.query_params)
         params.is_valid(raise_exception=True)
@@ -193,6 +229,9 @@ class RunList(APIView):
 
 
 class Rerun(APIView):
+    throttle_classes = (PostUserRateThrottle,)
+    throttle_scope = "run_create"
+
     def post(self, request, pk):
         if request.data != {}:
             return Response(
@@ -276,6 +315,9 @@ class DecideApproval(APIView):
 
 
 class RetryTask(APIView):
+    throttle_classes = (PostUserRateThrottle,)
+    throttle_scope = "run_create"
+
     @transaction.atomic
     def post(self, request, pk, task_id):
         if request.data != {}:
@@ -284,6 +326,8 @@ class RetryTask(APIView):
             Run.objects.select_for_update().filter(user_scope(request.user)), pk=pk
         )
         task = get_object_or_404(run.tasks, pk=task_id)
+        if not has_usable_provider_key(request.user):
+            return provider_key_required_response()
         if (run.status != Run.Status.FAILED or not task.retryable
                 or task.status != Task.Status.FAILED or budget_problem(run)):
             return Response({"detail": "This step cannot be retried."}, status=409)
@@ -306,8 +350,19 @@ class RetryTask(APIView):
         )
 
 
+def _automation_payload(data):
+    """Accept model="auto" as the default provider chain (stored blank)."""
+    if isinstance(data, dict):
+        model = data.get("model")
+        if isinstance(model, str) and model.strip().lower() == "auto":
+            data = {**data, "model": ""}
+    return data
+
+
 class AutomationList(generics.ListCreateAPIView):
     serializer_class = AutomationSerializer
+    throttle_classes = (PostUserRateThrottle,)
+    throttle_scope = "automation_create"
 
     def get_queryset(self):
         return Automation.objects.filter(user_scope(self.request.user))
@@ -317,9 +372,30 @@ class AutomationList(generics.ListCreateAPIView):
         enqueue_due_automations()
         return super().get(request, *args, **kwargs)
 
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=_automation_payload(request.data))
+        serializer.is_valid(raise_exception=True)
+        self.perform_create(serializer)
+        data = dict(serializer.data)
+        if getattr(self, "_provider_warning", None):
+            data["warning"] = self._provider_warning
+            data["code"] = ProviderKeyRequired.code
+        return Response(data, status=status.HTTP_201_CREATED)
+
     @transaction.atomic
     def perform_create(self, serializer):
-        automation = serializer.save(user=self.request.user)
+        # Without a usable key the automation can only fail, so save it
+        # disabled (paused) and tell the caller why instead of scheduling
+        # doomed runs. It can be enabled after connecting a key.
+        self._provider_warning = None
+        overrides = {"user": self.request.user}
+        if not has_usable_provider_key(self.request.user):
+            overrides["enabled"] = False
+            self._provider_warning = (
+                "Saved disabled because no provider key is connected. "
+                + PROVIDER_KEY_REQUIRED_MESSAGE
+            )
+        automation = serializer.save(**overrides)
         automation.next_run_at = next_run_time(automation)
         automation.save(update_fields=["next_run_at"])
         record_automation(automation, action="created")
@@ -332,9 +408,34 @@ class AutomationDetail(generics.RetrieveUpdateDestroyAPIView):
         return Automation.objects.filter(user_scope(self.request.user))
     http_method_names = ["get", "patch", "delete", "options"]
 
+    def update(self, request, *args, **kwargs):
+        partial = kwargs.pop("partial", False)
+        instance = self.get_object()
+        serializer = self.get_serializer(
+            instance, data=_automation_payload(request.data), partial=partial
+        )
+        serializer.is_valid(raise_exception=True)
+        self.perform_update(serializer)
+        data = dict(serializer.data)
+        if getattr(self, "_provider_warning", None):
+            data["warning"] = self._provider_warning
+            data["code"] = ProviderKeyRequired.code
+        return Response(data)
+
     @transaction.atomic
     def perform_update(self, serializer):
-        automation = serializer.save()
+        self._provider_warning = None
+        overrides = {}
+        wants_enabled = serializer.validated_data.get(
+            "enabled", serializer.instance.enabled
+        )
+        if wants_enabled and not has_usable_provider_key(self.request.user):
+            overrides["enabled"] = False
+            self._provider_warning = (
+                "Kept disabled because no provider key is connected. "
+                + PROVIDER_KEY_REQUIRED_MESSAGE
+            )
+        automation = serializer.save(**overrides)
         automation.next_run_at = next_run_time(automation)
         automation.save(update_fields=["next_run_at"])
         record_automation(automation, action="edited")
@@ -346,6 +447,9 @@ class AutomationDetail(generics.RetrieveUpdateDestroyAPIView):
 
 
 class AutomationRun(APIView):
+    throttle_classes = (PostUserRateThrottle,)
+    throttle_scope = "run_create"
+
     def post(self, request, pk):
         if request.data != {}:
             return Response(
@@ -362,6 +466,8 @@ class AutomationRun(APIView):
                 )
                 record_automation(automation, action="run", run=run)
                 data = RunDetailSerializer(detailed_runs().get(pk=run.pk)).data
+        except ProviderKeyRequired:
+            return provider_key_required_response()
         except UnsafeGoal as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         except AgentsUnavailable as exc:

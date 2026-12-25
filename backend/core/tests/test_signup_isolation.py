@@ -31,7 +31,8 @@ class SignupTests(APITestCase):
         token = self.client.cookies["csrftoken"].value
         return self.client.post(
             SIGNUP,
-            {"username": username, "password": password},
+            {"username": username, "password": password,
+             "email": f"{username}@example.com"},
             format="json",
             HTTP_X_CSRFTOKEN=token,
         )

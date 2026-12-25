@@ -43,7 +43,6 @@ urlpatterns = [
     path("api/auth/signup/", SignupView.as_view(), name="signup"),
     path("api/auth/recover/", RecoverView.as_view(), name="recover"),
     path("api/auth/regenerate/", RegenerateCodeView.as_view(), name="regenerate"),
-    path("api/auth/logout/", LogoutView.as_view(), name="logout"),
     path(
         "api/auth/password-reset/request/",
         PasswordResetRequestView.as_view(),
@@ -57,13 +56,14 @@ urlpatterns = [
     path(
         "api/auth/email-verification/verify/",
         EmailVerifyView.as_view(),
-        name="email-verify",
+        name="email-verification-verify",
     ),
     path(
         "api/auth/email-verification/resend/",
         EmailResendView.as_view(),
-        name="email-resend",
+        name="email-verification-resend",
     ),
+    path("api/auth/logout/", LogoutView.as_view(), name="logout"),
     path(
         "api/auth/oauth/<str:provider>/start/",
         OAuthStartView.as_view(),

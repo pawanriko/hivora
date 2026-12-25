@@ -142,7 +142,9 @@ class UsageTests(TestCase):
             result(CODE_PLAN.text, 10, 20),
             result("Draft", 5, 4),
             result(PASSED.text, 8, 7),
-            llm.LLMError("Missing usage"),
+            # A real failed provider call carries an unknown-usage receipt;
+            # only zero-call failures (e.g. missing key) have none.
+            llm.LLMError("Missing usage", usage=((None, None),)),
         )
         self.assertEqual(run.status, "failed")
         self.assertIsNone(run.prompt_tokens)

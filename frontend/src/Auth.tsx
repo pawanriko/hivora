@@ -111,7 +111,7 @@ function SaveCode({ code, done }: { code: string; done: () => void }) {
     <h1 id="save-title">Save your recovery code now</h1>
     <p>This code is shown only once. Save it in a password manager. Anyone with it and your username can reset your password.</p>
     <code>{code}</code>
-    <p>Any previous code has expired. If you lose both your password and this code, you cannot recover your account.</p>
+    <p>Any previous code has expired. If you lose both your password and this code, an email address on file is the only other way back in.</p>
     <button type="button" onClick={done}>I’ve saved my code</button>
   </dialog>
 }
@@ -202,14 +202,14 @@ function SessionGate({ children }: { children: ReactNode }) {
           String(form.get('identifier')).trim(),
         )
         setGate(current => ({
-          state: 'login', success: true, message: detail,
+          state: 'login', message: detail, success: true,
           oauth: current.state === 'login' ? current.oauth : undefined,
         }))
         return
       }
       const username = String(form.get('username')).trim()
       const password = String(form.get('password'))
-      if ((mode === 'signup' || recovering) && password !== String(form.get('confirm'))) {
+      if (mode !== 'signin' && password !== String(form.get('confirm'))) {
         setGate(current => ({ state: 'login', message: 'Passwords do not match.', oauth: current.state === 'login' ? current.oauth : undefined }))
         return
       }
@@ -318,12 +318,9 @@ function SessionGate({ children }: { children: ReactNode }) {
         <form key={mode} method="post" onSubmit={login}>
           {forgot ? <>
             <label>Username or email
-              <input name="identifier" autoComplete="username" required disabled={pending} />
+              <input name="identifier" autoComplete="username" spellCheck={false} required disabled={pending} />
             </label>
-            <p className="oauth-note">
-              We will email a reset link if the account has an email address
-              on file. No email on file? Use your recovery code instead.
-            </p>
+            <p className="oauth-note">We will email a reset link if the account has an email address on file. No email on file? Use your recovery code instead.</p>
           </> : <>
           <label>Username
             <input name="username" spellCheck={false} autoComplete="username" required disabled={pending}
@@ -333,8 +330,8 @@ function SessionGate({ children }: { children: ReactNode }) {
               title={mode === 'signup' ? 'Use 3–30 letters, numbers, dots, dashes or underscores. Start with a letter or number.' : undefined} />
           </label>
           {mode === 'signup' &&
-            <label>Email (optional)
-              <input name="email" type="email" autoComplete="email" disabled={pending} />
+            <label>Email
+              <input name="email" type="email" autoComplete="email" spellCheck={false} required disabled={pending} />
             </label>}
           {recovering && <label>Recovery code
             <input name="code" autoComplete="off" spellCheck={false} required disabled={pending} />
@@ -343,8 +340,9 @@ function SessionGate({ children }: { children: ReactNode }) {
           {mode !== 'signin' && <>
             <PasswordField label="Confirm password" confirm creating pending={pending} />
             <p className="oauth-note">
-              {!recovering && 'Choose a username with 3–30 letters, numbers, dots, dashes or underscores. Email is optional, but without it password reset needs your recovery code. '}
+              {!recovering && 'Choose a username with 3–30 letters, numbers, dots, dashes or underscores. '}
               Use at least 8 characters and avoid common or all-number passwords.
+              {mode === 'signup' && ' We will email you a verification link; your email also lets you reset a forgotten password.'}
             </p>
           </>}
           </>}
@@ -365,11 +363,11 @@ function SessionGate({ children }: { children: ReactNode }) {
         {(forgot || recovering) && <p className="auth-switch">
           <button type="button" className="auth-switch-button" disabled={pending}
             onClick={() => navigate(forgot ? 'recover' : 'forgot')}>
-            {forgot ? 'Use a recovery code instead' : 'Email me a reset link instead'}
+            {forgot ? 'Use your recovery code instead' : 'Email me a reset link instead'}
           </button>
         </p>}
         <p className="auth-switch">
-          {recovering ? '' : mode === 'signup' ? 'Already have an account? ' : forgot ? 'Remembered it? ' : 'New to Hivora? '}
+          {recovering || forgot ? 'Remembered it? ' : mode === 'signup' ? 'Already have an account? ' : 'New to Hivora? '}
           <button type="button" className="auth-switch-button" disabled={pending}
             onClick={() => navigate(mode !== 'signin' ? 'signin' : 'signup')}>
             {mode !== 'signin' ? 'Sign in' : 'Create account'}
@@ -485,7 +483,7 @@ function AccountAction({ kind }: { kind: 'reset' | 'verify' }) {
       </form>}
       {(state === 'done' || state === 'error') && <>
         <p role={state === 'error' ? 'alert' : 'status'}>{message}</p>
-        <p className="auth-switch"><a href="/">Go to sign in</a></p>
+        <p className="auth-switch"><a href="/signin">Go to sign in</a></p>
       </>}
     </section>
   </main>

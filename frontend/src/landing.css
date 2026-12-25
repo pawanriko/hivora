@@ -31,6 +31,8 @@
 .landing h1 span { display: block; color: var(--accent); }
 .landing p { color: var(--muted); line-height: 1.65; margin: 0; }
 .landing-hero p { max-width: 44ch; margin: 24px 0 32px; font-size: clamp(16px, 1.35vw, 19px); }
+.landing-hero .landing-byok { margin: -14px 0 28px; font-size: 14px; line-height: 1.6; }
+.landing-byok strong { color: var(--text); }
 .landing-hero .landing-primary { font-size: 16px; padding: 16px 24px; gap: 24px; }
 .landing-features {
   display: grid; grid-template-columns: repeat(3, 1fr); gap: 6%;

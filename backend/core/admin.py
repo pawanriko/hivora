@@ -2,8 +2,8 @@ from django.contrib import admin
 from django.contrib.auth.models import Group, User
 from django.db.models import Q
 
-from .permissions import is_owner
 from .models import Agent, ApprovalItem, Run, Task
+from .permissions import is_owner
 
 # No account-management or alternate agent-editing path. Mutations go
 # through the same validation and review rules as the workspace.

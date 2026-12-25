@@ -16,10 +16,38 @@ export function Splash() {
 }
 
 /* ---------- Provider connect cards ---------- */
-const FREE_PROVIDERS: { kind: ProviderKind; label: string; hint: string }[] = [
-  { kind: 'openrouter', label: 'OpenRouter', hint: 'Free models first — best starting point' },
-  { kind: 'gemini', label: 'Gemini', hint: 'Google AI Studio free key' },
-  { kind: 'groq', label: 'Groq', hint: 'Fast free inference' },
+type FreeProvider = {
+  kind: ProviderKind; label: string; hint: string
+  keyUrl: string; steps: string[]; recommended?: boolean
+}
+const FREE_PROVIDERS: FreeProvider[] = [
+  {
+    kind: 'openrouter', label: 'OpenRouter', hint: 'Free models first — best starting point',
+    keyUrl: 'https://openrouter.ai/keys', recommended: true,
+    steps: [
+      'Open the OpenRouter keys page and sign in (free account, no card needed).',
+      'Click “Create Key”, name it Hivora, and copy the key.',
+      'Paste it below and click Connect — Hivora tests it right away.',
+    ],
+  },
+  {
+    kind: 'gemini', label: 'Gemini', hint: 'Google AI Studio free key',
+    keyUrl: 'https://aistudio.google.com/apikey',
+    steps: [
+      'Open Google AI Studio and sign in with your Google account.',
+      'Click “Create API key” and copy the key it shows.',
+      'Paste it below and click Connect — Hivora tests it right away.',
+    ],
+  },
+  {
+    kind: 'groq', label: 'Groq', hint: 'Fast free inference',
+    keyUrl: 'https://console.groq.com/keys',
+    steps: [
+      'Open the Groq console and sign in (free account, no card needed).',
+      'Click “Create API Key”, name it Hivora, and copy the key.',
+      'Paste it below and click Connect — Hivora tests it right away.',
+    ],
+  },
 ]
 const CODING_TOOLS: { kind: ProviderKind; label: string; hint: string }[] = [
   { kind: 'codex', label: 'Codex', hint: 'OpenAI API key' },
@@ -47,8 +75,9 @@ function TestResult({ result }: { result: ProviderTestResult }) {
   </p>
 }
 
-function KeyCard({ kind, label, hint, connection, storedOnly, disabled, onSaved }: {
+function KeyCard({ kind, label, hint, keyUrl, steps, recommended, connection, storedOnly, disabled, onSaved }: {
   kind: ProviderKind; label: string; hint: string
+  keyUrl?: string; steps?: string[]; recommended?: boolean
   connection?: ProviderConnection; storedOnly?: boolean; disabled?: boolean
   onSaved: () => void
 }) {
@@ -83,13 +112,22 @@ function KeyCard({ kind, label, hint, connection, storedOnly, disabled, onSaved 
   }
   return <div className="connect-card">
     <div className="connect-card-head">
-      <strong>{label}</strong>
+      <strong><span>{label}</span>{recommended && <span className="connect-badge connect-recommended">Recommended</span>}</strong>
       {connection?.key_unreadable
         ? <span className="connect-badge" data-status="error">Key unreadable — paste again</span>
         : connection?.has_key
           ? <span className="connect-badge">Connected · {connection.key_hint}</span>
           : <span className="connect-hint">{hint}</span>}
     </div>
+    {keyUrl && <p className="connect-get-key">
+      <a href={keyUrl} target="_blank" rel="noopener noreferrer">
+        Get a free {label} key <span aria-hidden="true">↗</span>
+      </a>
+      <span className="connect-hint"> Opens {label} in a new tab — free tier, no card needed to start.</span>
+    </p>}
+    {steps && !connection?.has_key && <ol className="connect-steps">
+      {steps.map(step => <li key={step}>{step}</li>)}
+    </ol>}
     {storedOnly && <p className="connect-hint">Stored only — Hivora never uses this key, it just saves it for you.</p>}
     <div className="connect-row">
       <input type="password" value={key} autoComplete="off" spellCheck={false} disabled={disabled}
@@ -145,7 +183,13 @@ export function ConnectPanel() {
 
   return <div className="connect-panel">
     <h3>Free providers</h3>
-    <p className="setup-sub">Keys are encrypted on the server and never shown back in full. A key is tested automatically when saved; use <strong>Test key</strong> anytime after that.</p>
+    <p className="setup-sub">
+      Hivora is free to use with your own free AI provider key — runs use your
+      key, so add one before your first run. <strong>OpenRouter is the
+      recommended starting point</strong> (one free key, many free models).
+      Keys are encrypted on the server and never shown back in full. A key is
+      tested automatically when saved; use <strong>Test key</strong> anytime after that.
+    </p>
     {loading && !error && <Skeleton label="Loading saved connections" shape="card" />}
     {!loading && FREE_PROVIDERS.map(p => <KeyCard key={p.kind} {...p} connection={byKind(p.kind)} disabled={loading} onSaved={() => void reload()} />)}
 
@@ -380,7 +424,13 @@ export function OnboardingWizard({ profile, onDone }: {
 
       {step === 2 && <>
         <h1>Connect a provider</h1>
-        <p className="setup-sub">Start free — OpenRouter, Gemini or Groq. You can skip and connect later from Connectors.</p>
+        <p className="setup-sub">
+          Hivora is free to use with your own free AI provider key. Add one
+          now — a key is required before your first run, and free keys take
+          about a minute to create. <strong>OpenRouter is recommended</strong> to
+          start; Gemini and Groq work too. You can skip and connect later
+          from Connectors, but runs will not start until a key is connected.
+        </p>
         <div className="setup-scroll"><ConnectPanel /></div>
         <div className="setup-actions">
           <button type="button" className="setup-ghost" onClick={() => setStep(1)}>Back</button>
@@ -399,17 +449,29 @@ export function OnboardingWizard({ profile, onDone }: {
 }
 
 /* ---------- Guided tour ---------- */
-const TOUR: { view: WorkspaceView; title: string; text: string }[] = [
-  { view: 'chat', title: 'Chat', text: 'Describe the work in plain words — Hivora creates the automation.' },
-  { view: 'automations', title: 'Automations', text: 'Saved workflows you can run now or schedule daily / hourly.' },
-  { view: 'agents', title: 'Agents', text: 'Your specialist team. Enable, edit or add agents here.' },
-  { view: 'connectors', title: 'Connectors', text: 'Providers, coding tools, plugins and MCP servers — connect everything here.' },
-  { view: 'workflow', title: 'Workflow', text: 'Watch agents work on the canvas, then read the run summary.' },
-]
+function tourSteps(isOwner: boolean): { view: WorkspaceView; title: string; text: string }[] {
+  return [
+    { view: 'chat', title: 'Chat', text: 'Describe the work in plain words — Hivora creates the automation.' },
+    { view: 'automations', title: 'Automations', text: 'Saved workflows you can run now or schedule daily / hourly.' },
+    {
+      view: 'agents', title: 'Agents',
+      text: isOwner
+        ? 'Your specialist team. Enable, edit or add agents here.'
+        : 'Your specialist team. Browse the built-in agents here and pick them in a goal or automation.',
+    },
+    {
+      view: 'connectors', title: 'Connectors',
+      text: 'Add your free provider key here — you need one before your first run — plus coding tools, plugins and MCP servers.',
+    },
+    { view: 'workflow', title: 'Workflow', text: 'Watch agents work on the canvas, then read the run summary.' },
+  ]
+}
 
-export function Tour({ onView, onDone }: {
+export function Tour({ isOwner = false, onView, onDone }: {
+  isOwner?: boolean
   onView: (v: WorkspaceView) => void; onDone: () => void
 }) {
+  const TOUR = tourSteps(isOwner)
   const [index, setIndex] = useState(0)
   const step = TOUR[index]
   useEffect(() => { onView(step.view) }, [index]) // eslint-disable-line react-hooks/exhaustive-deps

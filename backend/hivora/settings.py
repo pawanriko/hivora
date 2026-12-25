@@ -18,9 +18,6 @@ if not SECRET_KEY:
 
 ON_RENDER = is_true(os.getenv("RENDER", ""))
 HIVORA_OWNER_USERNAME = os.getenv("HIVORA_OWNER_USERNAME", "").strip()
-# Owner's Google allowlist address; also the owner's password-reset target
-# when no email is stored on the owner user row.
-HIVORA_OWNER_EMAIL = os.getenv("HIVORA_OWNER_EMAIL", "").strip().lower()
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 
@@ -60,6 +57,9 @@ for origin in os.getenv("CSRF_TRUSTED_ORIGINS", "").split(","):
         )
     CSRF_TRUSTED_ORIGINS.append(origin)
 SESSION_COOKIE_HTTPONLY = True
+# The frontend receives the CSRF token from the session endpoint's JSON,
+# never by reading this cookie, so keep it out of JavaScript's reach.
+CSRF_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"
 SESSION_COOKIE_AGE = 12 * 60 * 60
 
@@ -72,11 +72,16 @@ if ON_RENDER:
     SECURE_HSTS_INCLUDE_SUBDOMAINS = False
     SECURE_HSTS_PRELOAD = False
 
-# --- Account email (verification + password reset) -------------------------
+# --- Account email (verification + password reset) ------------------------
+# Owner's Google allowlist address; also the owner's password-reset target
+# when no email is stored on the owner user row. (OAuth reads the same env
+# var directly; this copy is for the email flows.)
+HIVORA_OWNER_EMAIL = os.getenv("HIVORA_OWNER_EMAIL", "").strip().lower()
 # Set EMAIL_HOST (plus EMAIL_HOST_USER / EMAIL_HOST_PASSWORD /
 # DEFAULT_FROM_EMAIL as your provider requires) to enable real delivery.
 # Without it, local development prints mail to the console and production
-# drops it with a log warning instead of crashing requests.
+# drops it with a log warning instead of crashing requests; signup and
+# recovery codes keep working either way.
 EMAIL_HOST = os.getenv("EMAIL_HOST", "").strip()
 EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "").strip()
 EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
@@ -124,7 +129,6 @@ if HIVORA_PUBLIC_BASE_URL:
             "HIVORA_PUBLIC_BASE_URL must be an exact origin, HTTPS on Render."
         )
 
-
 DATABASES = {
     "default": database_config(
         os.getenv("DATABASE_URL", ""), BASE_DIR, hosted=ON_RENDER
@@ -141,6 +145,14 @@ REST_FRAMEWORK = {
         "rest_framework.authentication.SessionAuthentication"
     ],
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
+    # Per-user creation throttles (see core.views.PostUserRateThrottle).
+    # Generous for a person clicking, tight enough to stop scripted spam
+    # from queueing provider work or automation-chat calls.
+    "DEFAULT_THROTTLE_RATES": {
+        "run_create": "30/min",
+        "automation_create": "30/min",
+        "automation_chat": "30/min",
+    },
     "TEST_REQUEST_DEFAULT_FORMAT": "json",
 }
 
@@ -172,7 +184,9 @@ FRONTEND_DIST = BASE_DIR.parent / "frontend" / "dist"
 STATICFILES_DIRS = [("app", FRONTEND_DIST)] if FRONTEND_DIST.is_dir() else []
 STATIC_ROOT = BASE_DIR / "staticfiles"
 if ON_RENDER or (not DEBUG and STATIC_ROOT.is_dir()):
-    MIDDLEWARE.insert(2, "whitenoise.middleware.WhiteNoiseMiddleware")
+    # After core.permissions.private_responses (index 2) so its
+    # Content-Security-Policy also covers WhiteNoise-served assets.
+    MIDDLEWARE.insert(3, "whitenoise.middleware.WhiteNoiseMiddleware")
 
 ROOT_URLCONF = "hivora.urls"
 

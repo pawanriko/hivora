@@ -13,6 +13,7 @@ from rest_framework.test import APITestCase
 from core import queue
 from core.budgets import remaining_tokens
 from core.models import AuditEntry, Automation, Run
+from core.tests import give_saved_key
 from core.tests.test_execution import REJECTED, SYNTHESIS, plan
 from core.tests.test_llm import http_error
 from core.tests.test_usage import result
@@ -25,6 +26,7 @@ class RunBudgetTests(APITestCase):
     @classmethod
     def setUpTestData(cls):
         cls.alice = get_user_model().objects.create_user(username="alice")
+        give_saved_key(cls.alice)
         cls.bob = get_user_model().objects.create_user(username="bob")
 
     def setUp(self):

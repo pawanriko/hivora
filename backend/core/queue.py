@@ -19,8 +19,13 @@ from django.utils import timezone
 
 from .audit import record_run_created, record_run_finished
 from .budgets import BudgetExceeded, budget_problem
-from .llm import clean_text
+from .llm import (
+    PROVIDER_KEY_REQUIRED_CODE,
+    PROVIDER_KEY_REQUIRED_MESSAGE,
+    clean_text,
+)
 from .models import Agent, ApprovalItem, Automation, Run, Task
+from .provider_keys import any_provider_configured, owner_user
 from .routing import approval_actions, route
 
 log = logging.getLogger(__name__)
@@ -38,6 +43,30 @@ class AgentsUnavailable(Exception):
 
 class UnsafeGoal(Exception):
     """The goal contains configured credentials or invalid text."""
+
+
+class ProviderKeyRequired(Exception):
+    """The run's owner has no usable provider key; do not queue a doomed run.
+
+    Saved in-app keys count for their owner; server env keys count only
+    for the workspace owner (see core.provider_keys).
+    """
+
+    code = PROVIDER_KEY_REQUIRED_CODE
+
+    def __init__(self, message=PROVIDER_KEY_REQUIRED_MESSAGE):
+        super().__init__(message)
+
+
+def has_usable_provider_key(user):
+    """Mirror executor credential resolution, including legacy owner rows."""
+    actor = user if user is not None else owner_user()
+    return any_provider_configured(actor)
+
+
+def require_provider_key(user):
+    if not has_usable_provider_key(user):
+        raise ProviderKeyRequired()
 
 
 class LostLease(Exception):
@@ -99,6 +128,8 @@ def enqueue_run(
     if routed:
         required.add("code-reviewer")
     user = user if user is not None else getattr(automation, "user", None)
+    # Preflight: never create a run that can only fail for a missing key.
+    require_provider_key(user)
     enabled = set(
         Agent.for_user(user).filter(enabled=True, slug__in=required).values_list(
             "slug", flat=True
@@ -322,10 +353,13 @@ def _work():
                 except (LLMError, PlanningError, BudgetExceeded) as exc:
                     log.error("Run %s failed (%s)", run_id, type(exc).__name__)
                     message = str(exc)
-                    if isinstance(exc, LLMError) and not message.startswith(
-                        (
-                            "All providers unavailable (",
-                            "Prompt exceeds the configured size limit.",
+                    if isinstance(exc, LLMError) and not (
+                        getattr(exc, "code", None) == PROVIDER_KEY_REQUIRED_CODE
+                        or message.startswith(
+                            (
+                                "All providers unavailable (",
+                                "Prompt exceeds the configured size limit.",
+                            )
                         )
                     ):
                         message = "Model request failed. Check provider configuration and rate limits."
@@ -383,6 +417,14 @@ def enqueue_due_automations(now=None):
             continue
         try:
             created.append(enqueue_run(automation.goal, automation=automation))
+        except ProviderKeyRequired:
+            # Skip this slot (the claim above already advanced the schedule)
+            # instead of recording a run that can only fail. The automation
+            # stays enabled and resumes once a key is connected.
+            log.warning(
+                "Due automation %s skipped: no provider key connected",
+                automation.pk,
+            )
         except (AgentsUnavailable, UnsafeGoal):
             log.warning("Due automation %s could not start", automation.pk)
     return created

@@ -7,8 +7,16 @@ from rest_framework import serializers
 from .agents import AGENTS
 from .budgets import estimated_cost_text
 from .llm import GEMINI_MODELS, GROQ_MODELS, _openrouter_model_allowed, clean_text
+from .models import (
+    BUDGET_FIELDS,
+    USAGE_FIELDS,
+    Agent,
+    ApprovalItem,
+    Automation,
+    Run,
+    Task,
+)
 from .permissions import is_owner
-from .models import BUDGET_FIELDS, USAGE_FIELDS, Agent, ApprovalItem, Automation, Run, Task
 
 
 class AgentSerializer(serializers.ModelSerializer):

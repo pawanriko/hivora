@@ -9,7 +9,7 @@ import { AgentManager } from './AgentManager'
 import { useAuth } from './Auth'
 import { DEFAULT_AGENTS, getNode, getStatuses } from './graph'
 import { useWorkflow } from './useWorkflow'
-import { api, ApiError } from './api'
+import { api, ApiError, isProviderKeyRequired, PROVIDER_KEY_REQUIRED_MESSAGE } from './api'
 import { Providers, Audit } from './Operations'
 import { Automations } from './Automations'
 import { ConnectPanel, ConnectorsPanel, OnboardingWizard, Tour } from './Setup'
@@ -161,8 +161,27 @@ function report(run: RunDetail) {
   ].join('\n') + '\n'
 }
 
-function RunSummary({ run, step, busy, onDecide, onRetry }: StepActionsProps & {
+/** A failed run that only failed because no provider key is connected. */
+function runNeedsProviderKey(run: RunDetail | null): boolean {
+  if (!run || run.status !== 'failed') return false
+  return /provider_key_required|missing_key|key not configured|no provider key|add (a |your )?(free )?(provider )?key/i
+    .test(run.final_result)
+}
+
+/** Human wording for a failed run — never bare missing_key jargon. */
+function humanRunFailure(run: RunDetail): string {
+  if (runNeedsProviderKey(run)) {
+    // Keep a backend human message when it carries no code jargon.
+    return /provider_key_required|missing_key|key not configured|All providers unavailable/i.test(run.final_result)
+      ? PROVIDER_KEY_REQUIRED_MESSAGE
+      : run.final_result
+  }
+  return run.final_result
+}
+
+function RunSummary({ run, step, busy, onDecide, onRetry, onOpenConnectors, onRerun }: StepActionsProps & {
   run: RunDetail | null; step: number | null
+  onOpenConnectors: () => void; onRerun: (id: number) => void
 }) {
   const [expanded, setExpanded] = useState(true)
   const [notice, setNotice] = useState('')
@@ -233,11 +252,22 @@ function RunSummary({ run, step, busy, onDecide, onRetry }: StepActionsProps & {
         {run && <span>{tokenBreakdown(run)}</span>}
       </div>
     </div>
-    {step === null && run?.status === 'failed' && run.final_result.startsWith('All providers unavailable (') &&
+    {step === null && run?.status === 'failed' && runNeedsProviderKey(run) &&
+      <div className="error-banner" role="alert">
+        <Icon name="alert-circle" size={16} />
+        <span><strong>Add a free provider key to run this workflow.</strong>{' '}
+          {humanRunFailure(run)}</span>
+        <button type="button" onClick={onOpenConnectors}>Add a free key in Connectors</button>
+        <button type="button" disabled={busy} onClick={() => onRerun(run.id)}>Retry run</button>
+      </div>}
+    {step === null && run?.status === 'failed' && !runNeedsProviderKey(run) &&
+      run.final_result.startsWith('All providers unavailable (') &&
       <div role="alert" style={{ overflowWrap: 'anywhere' }}>
-        <strong>Provider checks failed. Review keys in Connectors or Render.</strong>
+        <strong>Provider checks failed. Review your keys in Connectors, then retry.</strong>
         <ul>{run.final_result.slice('All providers unavailable ('.length).replace(/\)\.$/, '').split('; ')
-          .map((reason, index) => <li key={index}>{reason}</li>)}</ul>
+          .map((reason, index) => <li key={index}>{reason.replace(/\s*\((?:missing_key|provider_key_required)\)/g, '')}</li>)}</ul>
+        <button type="button" onClick={onOpenConnectors}>Open Connectors</button>{' '}
+        <button type="button" disabled={busy} onClick={() => onRerun(run.id)}>Retry run</button>
       </div>}
     {run && step === null && <StepActions run={run} busy={busy} onDecide={onDecide} onRetry={onRetry} />}
     {expanded && run && step === null && <div className="result-details">
@@ -251,7 +281,7 @@ function RunSummary({ run, step, busy, onDecide, onRetry }: StepActionsProps & {
             <Icon name="download" size={14} /> JSON
           </button>
         </div></div>
-        <pre>{step !== null ? 'Result will appear after the wave replay.' : run.final_result || 'No result yet.'}</pre>
+        <pre>{step !== null ? 'Result will appear after the wave replay.' : humanRunFailure(run) || 'No result yet.'}</pre>
       </div>
       <div className="approval-section">
         <h3>Approvals <span>{run.approvals.length}</span></h3>
@@ -471,7 +501,9 @@ export default function App() {
           <div className="workspace-name">
             <div className="workspace-icon"><Icon name={views[view].icon} size={21} /></div>
             <div><h1>{views[view].title}</h1>
-              <p>{view === 'workflow' ? `${agents.length + 2} nodes · ${agents.length} agents` : views[view].description}</p>
+              <p>{view === 'workflow' ? `${agents.length + 2} nodes · ${agents.length} agents`
+                : view === 'agents' && !isOwner ? 'Browse your specialist catalog'
+                : views[view].description}</p>
             </div>
           </div>
           {(view === 'automations' || (view === 'workflow' && !run)) && <button type="button" className="crew-launch"
@@ -487,11 +519,19 @@ export default function App() {
           <button type="button" onClick={() => void workflow.reloadAgents()}>Retry</button>
         </div>}
         {seeded && !readyToExecute && <div className="error-banner" role="status"><Icon name="alert-circle" size={16} />
-          <span>Enable the Orchestrator in Agents before executing a workflow.</span>
-          <button type="button" onClick={() => changeView('agents')}>Manage agents</button>
+          <span>{isOwner
+            ? 'Enable the Orchestrator in Agents before executing a workflow.'
+            : 'The Orchestrator is unavailable right now. Try again later.'}</span>
+          {isOwner && <button type="button" onClick={() => changeView('agents')}>Manage agents</button>}
         </div>}
         {workflow.error && <div className="error-banner" role="alert"><Icon name="alert-circle" size={16} />
-          <span>{workflow.error}</span>
+          <span>{workflow.errorCode === 'provider_key_required' || isProviderKeyRequired(workflow.error)
+            ? (isProviderKeyRequired(workflow.error) && !/provider_key_required|missing_key/.test(workflow.error)
+              ? workflow.error : PROVIDER_KEY_REQUIRED_MESSAGE)
+            : workflow.error}</span>
+          {(workflow.errorCode === 'provider_key_required' || isProviderKeyRequired(workflow.error)) &&
+            <button type="button" onClick={() => { workflow.clearError(); changeView('connectors') }}>
+              Add a free key in Connectors</button>}
           {!connected && <button type="button" onClick={() => void workflow.reloadAgents()}>Retry</button>}
           <button type="button" aria-label="Dismiss error" onClick={workflow.clearError}><Icon name="x" size={15} /></button>
         </div>}
@@ -502,11 +542,13 @@ export default function App() {
             <Canvas agents={agents} run={run} goal={workflow.goal} selected={selected} onSelect={select} replayStep={step} fitKey={Number(leftCollapsed) + 2 * Number(rightCollapsed)} />
             <Inspector node={node} run={run} collapsed={rightCollapsed} onToggle={() => setRightCollapsed(v => !v)} />
           </div>
-          <RunSummary key={run?.id ?? 'empty'} run={run} step={step} busy={workflow.busy} onDecide={workflow.decide} onRetry={workflow.retryStep} />
+          <RunSummary key={run?.id ?? 'empty'} run={run} step={step} busy={workflow.busy} onDecide={workflow.decide} onRetry={workflow.retryStep}
+            onOpenConnectors={() => changeView('connectors')} onRerun={id => void rerun(id)} />
 
         </> : view === 'chat' ? <AutomationChat onOpenAutomations={() => changeView('automations')} />
           : view === 'automations' ? <Automations agents={catalogueAgents}
-              showCrews={showCrews} onCloseCrews={() => setShowCrews(false)} onRun={id => void openRun(id)} />
+              showCrews={showCrews} onCloseCrews={() => setShowCrews(false)} onRun={id => void openRun(id)}
+              onOpenConnectors={() => changeView('connectors')} />
           : view === 'agents' ? (isOwner
             ? <AgentManager agents={workflow.managedAgents} loading={workflow.agentsLoading}
               error={workflow.agentError} busy={workflow.busy} onRefresh={() => void workflow.reloadManagedAgents()} onSave={saveAgent} />
@@ -534,7 +576,7 @@ export default function App() {
     {showWizard && profile && <div className="setup-overlay">
       <OnboardingWizard profile={profile} onDone={finishWizard} />
     </div>}
-    {showTour && !showWizard && <Tour onView={changeView} onDone={finishTour} />}
+    {showTour && !showWizard && <Tour isOwner={isOwner} onView={changeView} onDone={finishTour} />}
     {toast && <div className="app-toast" role="status"><span>{toast}</span>
       <button type="button" aria-label="Dismiss notification" onClick={() => setToast('')}><Icon name="x" size={15} /></button>
     </div>}

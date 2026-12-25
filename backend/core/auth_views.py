@@ -196,19 +196,23 @@ class SignupView(APIView):
                 },
                 status=400,
             )
-        # Email is optional for now (product decision pending); when given
-        # it is stored and a verification link is sent. It must be unique
-        # so password reset by email is unambiguous, and claiming it here
-        # also stops a later Google sign-in with the same address from
-        # silently landing in a second workspace (OAuth refuses to link).
-        email = ""
-        if data.get("email") not in (None, ""):
-            email = normalize_email(data["email"])
-            if email is None:
-                return Response(
-                    {"detail": "That email address does not look valid."},
-                    status=400,
-                )
+        # Email is required at signup (product decision 2026-12-25) and
+        # must be unique so password reset by email is unambiguous. A
+        # verification link is sent, but unverified users are not locked
+        # out (soft gate: banner + resend). Existing accounts without an
+        # email keep working and can add one from the banner. The
+        # recovery code is issued either way.
+        if data.get("email") in (None, ""):
+            return Response(
+                {"detail": "An email address is required to create an account."},
+                status=400,
+            )
+        email = normalize_email(data["email"])
+        if email is None:
+            return Response(
+                {"detail": "That email address does not look valid."},
+                status=400,
+            )
         user_model = get_user_model()
         candidate = user_model(username=username, email=email)
         try:
@@ -222,7 +226,7 @@ class SignupView(APIView):
             return Response(
                 {"detail": "That username is already taken."}, status=409
             )
-        if email and (
+        if (
             user_model.objects.filter(email__iexact=email).exists()
             # The owner's configured address is reserved for owner recovery.
             or email.lower() == settings.HIVORA_OWNER_EMAIL
@@ -239,10 +243,8 @@ class SignupView(APIView):
             login(request, user)
             record_login(user)
             code = _issue_code(user)
-        if email:
-            # Best effort: signup succeeds even if mail is unconfigured.
-            # The recovery code above stays the no-email fallback.
-            send_account_email(user, "verify", request)
+        # Best effort: signup succeeds even if mail is unconfigured.
+        send_account_email(user, "verify", request)
         response = _session(request)
         response.data["recovery_code"] = code
         return response
@@ -356,6 +358,7 @@ class PasswordResetRequestView(APIView):
             or not isinstance(data["identifier"], str)
             or not 0 < len(data["identifier"].strip()) <= 254
             or "\x00" in data["identifier"]
+            or any(0xD800 <= ord(c) <= 0xDFFF for c in data["identifier"])
         ):
             return Response(
                 {"detail": "Supply your username or email address."}, status=400
@@ -406,6 +409,7 @@ class PasswordResetConfirmView(APIView):
             or not isinstance(data.get("password"), str)
             or not 0 < len(data["password"]) <= 1024
             or "\x00" in data["password"]
+            or any(0xD800 <= ord(c) <= 0xDFFF for c in data["password"])
         ):
             return Response(
                 {"detail": "Supply the reset token and a new password."},
