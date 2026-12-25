@@ -1,0 +1,31 @@
+.run-trace { margin-top: 8px; font-size: 13px; }
+.run-trace button {
+  min-height: 44px; min-width: 44px; padding: 7px 12px; display: inline-flex;
+  gap: 8px; align-items: center; justify-content: center; font-weight: 600;
+  background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 9px;
+}
+.run-trace button:hover { border-color: var(--accent); }
+.run-trace dialog {
+  width: min(94vw, 740px); max-height: 90dvh; padding: 0; background: var(--surface);
+  border: 1px solid var(--border); border-radius: 16px; color: var(--text);
+  font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.run-trace dialog::backdrop { background: rgb(0 0 0 / 60%); }
+.run-trace header {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 12px 18px; position: sticky; top: 0; z-index: 1; background: var(--surface); border-bottom: 1px solid var(--border);
+}
+.run-trace h2 { font-size: 17px; margin: 0; }
+.trace-body { padding: 18px; }
+.trace-body dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 8px; margin: 0; }
+.trace-body dl div, .trace-body details { padding: 12px; border-radius: 10px; background: var(--surface-2); }
+.trace-body dt, .trace-body p, .trace-body small { color: var(--muted); line-height: 1.6; }
+.trace-body dd { margin: 4px 0 0; font-size: 17px; font-weight: 600; }
+.trace-body pre { white-space: pre-wrap; padding: 12px; background: var(--bg); border-radius: 8px; font: inherit; }
+.trace-body ol { margin: 18px 0 0 6px; padding: 0 0 0 17px; border-left: 2px solid var(--border); }
+.trace-body li { margin: 10px 0; position: relative; list-style: none; }
+.trace-body li::before { content: ''; position: absolute; top: 18px; left: -23px; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
+.trace-body summary { cursor: pointer; min-height: 44px; scroll-margin-top: 80px; }
+.trace-body summary:hover, .trace-body summary::marker { color: var(--accent); }
+.trace-body small { display: block; font-size: 13px; margin-top: 6px; }
+.trace-body [data-state="failed"] { color: var(--danger); }
