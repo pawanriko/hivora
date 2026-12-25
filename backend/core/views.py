@@ -58,20 +58,23 @@ class HealthView(APIView):
 
 
 class AgentList(generics.ListAPIView):
-    queryset = Agent.objects.filter(enabled=True)
+    def get_queryset(self):
+        return Agent.for_user(self.request.user).filter(enabled=True)
+
     serializer_class = AgentSerializer
 
 
 class AgentDetail(generics.RetrieveAPIView):
-    queryset = Agent.objects.filter(enabled=True)
+    def get_queryset(self):
+        return Agent.for_user(self.request.user).filter(enabled=True)
+
     serializer_class = AgentSerializer
     lookup_field = "slug"
 
 
 class ManageAgents(generics.ListCreateAPIView):
-    # Shared agent catalog: everyone reads, only the owner manages.
     permission_classes = (IsOwner,)
-    queryset = Agent.objects.all()
+    queryset = Agent.for_user(None)
     serializer_class = ManagedAgentSerializer
 
     @transaction.atomic
@@ -81,7 +84,7 @@ class ManageAgents(generics.ListCreateAPIView):
 
 class ManageAgent(generics.UpdateAPIView):
     permission_classes = (IsOwner,)
-    queryset = Agent.objects.all()
+    queryset = Agent.for_user(None)
     lookup_field = "slug"
     serializer_class = ManagedAgentSerializer
     http_method_names = ["patch", "options"]
