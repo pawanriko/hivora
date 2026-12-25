@@ -1,3 +1,4 @@
+import json
 import secrets
 from io import StringIO
 from unittest.mock import patch
@@ -237,6 +238,31 @@ class SessionTests(APITestCase):
             )
             self.assertEqual(result.status_code, 400)
         self.assertFalse(self.client.get(SESSION).json()["authenticated"])
+
+    def test_success_does_not_reset_other_attempts(self):
+        for _ in range(9):
+            result = self.client.post(
+                LOGIN, {"username": "another", "password": "wrong"},
+                format="json", HTTP_X_CSRFTOKEN=self.token,
+            )
+            self.assertEqual(result.status_code, 401)
+        token = self.login()
+        result = self.client.post(
+            LOGIN, self.credentials, format="json", HTTP_X_CSRFTOKEN=token,
+        )
+        self.assertEqual(result.status_code, 429)
+
+    def test_signup_rejects_invalid_unicode_and_reserved_owner(self):
+        for username, password, status in [
+            ("member", chr(0xD800), 400), ("Reserved", self.password, 409),
+        ]:
+            with self.settings(HIVORA_OWNER_USERNAME="reserved"):
+                result = self.client.post(
+                    "/api/auth/signup/",
+                    json.dumps({"username": username, "password": password}),
+                    content_type="application/json", HTTP_X_CSRFTOKEN=self.token,
+                )
+                self.assertEqual(result.status_code, status)
 
     def test_login_throttle_reserves_attempts_before_password_verification(self):
         with patch("core.auth_views.authenticate", return_value=None) as authenticate:
