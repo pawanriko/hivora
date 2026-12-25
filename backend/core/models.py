@@ -1,9 +1,41 @@
 from django.db import models
 
 
+class OAuthIdentity(models.Model):
+    provider = models.CharField(max_length=16)
+    subject = models.CharField(max_length=255)
+    user = models.ForeignKey("auth.User", on_delete=models.CASCADE)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["provider", "subject"], name="oauth_subject"),
+            models.UniqueConstraint(fields=["provider", "user"], name="oauth_user"),
+        ]
+
+
 class Agent(models.Model):
+    # Existing rows belong to the legacy owner workspace.
+    member = models.ForeignKey("auth.User", null=True, blank=True, on_delete=models.CASCADE)
+
+    @classmethod
+    def for_user(cls, user):
+        from .agents import AGENTS, STANDING_RULES
+        from .permissions import is_owner
+
+        if user is None or is_owner(user):
+            return cls.objects.filter(member=None)
+        catalog = cls.objects.filter(member=user)
+        if not catalog.exists():
+            copies = []
+            for position, definition in enumerate(AGENTS, 1):
+                agent = cls(member=user, sort_order=position, **definition)
+                agent.system_prompt += "\n\n" + STANDING_RULES
+                copies.append(agent)
+            cls.objects.bulk_create(copies, ignore_conflicts=True)
+        return catalog
+
     name = models.CharField(max_length=100)
-    slug = models.SlugField(unique=True)
+    slug = models.SlugField()
     role = models.CharField(max_length=120)
     description = models.TextField()
     system_prompt = models.TextField()
@@ -15,6 +47,10 @@ class Agent(models.Model):
 
     class Meta:
         ordering = ("sort_order", "pk")
+        constraints = [
+            models.UniqueConstraint(fields=["slug"], condition=models.Q(member=None), name="owner_slug"),
+            models.UniqueConstraint(fields=["member", "slug"], name="member_slug"),
+        ]
 
     def __str__(self):
         return self.name
