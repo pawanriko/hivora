@@ -145,12 +145,13 @@ def _markdown(data):
         ]
     if not data["tasks"]:
         lines += ["", "No tasks recorded."]
-    lines += ["", "## Approvals", "", "Decisions are records only."]
+    lines += ["", "## Approvals", "", "Step approvals control workflow progress. Other decisions record intent only."]
     for item in data["approvals"]:
         lines += [
             "",
             f"### Approval #{item['id']}",
             "",
+            *([f"- Step: #{item['task_id']}"] if item.get("task_id") else []),
             f"- Status: {item['status']}",
             f"- Created: {item['created_at']}",
             "",
