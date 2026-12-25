@@ -25,4 +25,5 @@ test('mobile trace displays task instructions, output, elapsed time and estimate
   expect(await dialog.evaluate(node => node.scrollWidth - node.clientWidth)).toBe(0)
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
+  await expect(page.locator('.trace-body')).toHaveCount(0)
 })

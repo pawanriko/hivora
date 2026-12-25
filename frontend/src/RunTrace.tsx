@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useRef, useState } from 'react'
 import { Icon } from './Icon'
 import type { RunDetail, Task, Usage } from './types'
 import { tokenBreakdown, totalTokens } from './usage'
@@ -22,20 +22,21 @@ function duration(task: Task) {
 }
 
 export function RunTrace({ run }: { run: RunDetail }) {
+  const [open, setOpen] = useState(false)
   const dialog = useRef<HTMLDialogElement>(null)
   const tasks = [...run.tasks].sort((a, b) => a.wave - b.wave || a.sort_order - b.sort_order)
   return <div className="run-trace">
-    <button type="button" aria-haspopup="dialog" onClick={() => dialog.current?.showModal()}>
+    <button type="button" aria-haspopup="dialog" onClick={() => { setOpen(true); dialog.current?.showModal() }}>
       <Icon name="activity" size={16} /> Run trace
     </button>
-    <dialog ref={dialog} aria-labelledby="trace-heading">
+    <dialog ref={dialog} onClose={() => setOpen(false)} aria-labelledby="trace-heading">
       <header>
         <h2 id="trace-heading">Run #{run.id} · Trace and usage</h2>
         <button type="button" aria-label="Close trace" onClick={() => dialog.current?.close()}>
           <Icon name="x" size={18} />
         </button>
       </header>
-      <div className="trace-body">
+      {open && <div className="trace-body">
         <dl>
           <div><dt>Total tokens</dt><dd>{totalTokens(run)}</dd></div>
           <div><dt>Estimated cost</dt><dd>{cost(run)}</dd></div>
@@ -66,7 +67,7 @@ export function RunTrace({ run }: { run: RunDetail }) {
           </li>)}
         </ol>
         {run.final_result && <><h3>Final result</h3><pre>{run.final_result}</pre></>}
-      </div>
+      </div>}
     </dialog>
   </div>
 }
