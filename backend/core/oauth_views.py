@@ -1,17 +1,4 @@
-"""Google/GitHub OAuth sign-in for the single configured owner.
-
-Plain authorization-code flow with PKCE and a session-bound state value.
-No OAuth library is needed. A provider is only offered when its client
-credentials AND the owner allowlist entry are configured:
-
-- Google: GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, HIVORA_OWNER_EMAIL
-  (the verified Google email must match HIVORA_OWNER_EMAIL)
-- GitHub: GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET,
-  HIVORA_OWNER_GITHUB_USERNAME (the GitHub login must match)
-
-Anyone else who completes OAuth is rejected; OAuth never creates users
-and never logs in as anyone other than the configured owner.
-"""
+"""Session-bound OAuth with PKCE and persistent provider identities."""
 
 import base64
 import hashlib
@@ -26,7 +13,9 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from django.conf import settings
 from django.contrib.auth import get_user_model, login
-from django.db import transaction
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
+from django.db import IntegrityError, transaction
 from django.http import HttpResponseRedirect
 from django.urls import reverse
 from django.utils.decorators import method_decorator
@@ -34,13 +23,14 @@ from django.views import View
 from django.views.decorators.cache import never_cache
 
 from .audit import record_login
+from .models import OAuthIdentity
 from .permissions import is_owner
 
 PROVIDERS = {
     "google": {
         "client_id_env": "GOOGLE_CLIENT_ID",
         "client_secret_env": "GOOGLE_CLIENT_SECRET",
-        "allowlist_env": "HIVORA_OWNER_EMAIL",
+        "owner_env": "HIVORA_OWNER_EMAIL",
         "authorize_url": "https://accounts.google.com/o/oauth2/v2/auth",
         "token_url": "https://oauth2.googleapis.com/token",
         "userinfo_url": "https://openidconnect.googleapis.com/v1/userinfo",
@@ -49,7 +39,7 @@ PROVIDERS = {
     "github": {
         "client_id_env": "GITHUB_CLIENT_ID",
         "client_secret_env": "GITHUB_CLIENT_SECRET",
-        "allowlist_env": "HIVORA_OWNER_GITHUB_USERNAME",
+        "owner_env": "HIVORA_OWNER_GITHUB_USERNAME",
         "authorize_url": "https://github.com/login/oauth/authorize",
         "token_url": "https://github.com/login/oauth/access_token",
         "userinfo_url": "https://api.github.com/user",
@@ -69,7 +59,7 @@ def oauth_configured(provider):
         return False
     return all(
         os.getenv(config[key], "").strip()
-        for key in ("client_id_env", "client_secret_env", "allowlist_env")
+        for key in ("client_id_env", "client_secret_env")
     )
 
 
@@ -157,11 +147,59 @@ def _fetch_identity(provider, config, token):
             or data.get("email_verified") is not True
         ):
             raise OAuthError("google email is not verified")
-        return email.strip().lower()
+        subject = data.get("sub")
+        if not isinstance(subject, str) or not 1 <= len(subject) <= 255 or not subject.strip():
+            raise OAuthError("missing Google subject")
+        email = email.strip().lower()
+        try:
+            validate_email(email)
+        except ValidationError as error:
+            raise OAuthError("invalid email") from error
+        return subject, email
     login_name = data.get("login")
-    if not isinstance(login_name, str) or not login_name:
-        raise OAuthError("github login missing")
-    return login_name.strip().lower()
+    subject = data.get("id")
+    if not isinstance(login_name, str) or not login_name.strip() or type(subject) is not int or subject <= 0:
+        raise OAuthError("invalid GitHub identity")
+    return str(subject), login_name.strip().lower()
+
+
+class AccountConflict(OAuthError):
+    pass
+
+
+def _resolve_user(provider, subject, name):
+    configured = os.getenv(PROVIDERS[provider]["owner_env"], "").strip().lower()
+    owner_match = bool(configured and name == configured)
+    users = get_user_model().objects
+    binding = OAuthIdentity.objects.select_related("user").filter(
+        provider=provider, subject=subject
+    ).first()
+    if binding:
+        user = binding.user
+        if not user.is_active or owner_match != is_owner(user):
+            raise OAuthError("identity mismatch")
+        if not owner_match and (user.is_staff or user.is_superuser or
+                                user.username == settings.HIVORA_OWNER_USERNAME):
+            raise OAuthError("restricted account")
+        return user
+
+    if owner_match:
+        user = users.filter(username=settings.HIVORA_OWNER_USERNAME).first()
+        if user is None or not is_owner(user):
+            raise OAuthError("owner unavailable")
+    else:
+        # GitHub profile emails have no verification flag. Never use them.
+        email = name if provider == "google" else ""
+        if email and (users.filter(email__iexact=email).exists() or
+                      users.filter(username__iexact=email).exists()):
+            raise AccountConflict()
+        username = f"{provider}-{secrets.token_hex(10)}"
+        if username.lower() == settings.HIVORA_OWNER_USERNAME.lower():
+            raise OAuthError("reserved username")
+        user = users.create_user(username=username, email=email, password=None)
+    # Unique constraints pin the first owner subject and roll back racing signups.
+    OAuthIdentity.objects.create(provider=provider, subject=subject, user=user)
+    return user
 
 
 def _redirect_uri(request, provider):
@@ -240,20 +278,13 @@ class OAuthCallbackView(View):
                 str(pending.get("verifier", "")),
                 _redirect_uri(request, provider),
             )
-            identity = _fetch_identity(provider, config, token)
-        except OAuthError:
+            subject, name = _fetch_identity(provider, config, token)
+            with transaction.atomic():
+                user = _resolve_user(provider, subject, name)
+        except AccountConflict:
+            return _fail("account_exists")
+        except (OAuthError, IntegrityError):
             return _fail(provider)
-        allowed = os.getenv(config["allowlist_env"], "").strip().lower()
-        if not allowed or not secrets.compare_digest(identity.encode(), allowed.encode()):
-            return _fail(provider)
-        owner = (
-            get_user_model()
-            .objects.filter(username=settings.HIVORA_OWNER_USERNAME)
-            .first()
-        )
-        if owner is None or not is_owner(owner):
-            return _fail(provider)
-        with transaction.atomic():
-            login(request, owner, backend="core.permissions.OwnerBackend")
-            record_login(owner)
+        login(request, user, backend="core.permissions.OwnerBackend")
+        record_login(user)
         return HttpResponseRedirect("/")
