@@ -4,6 +4,7 @@ import hashlib
 import secrets
 import threading
 
+from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model, login, logout
 from django.contrib.auth.password_validation import validate_password
 from django.core.cache import cache
@@ -104,7 +105,7 @@ class LoginView(APIView):
         with transaction.atomic():
             login(request, user)
             record_login(user)
-        cache.delete(key)
+        # A member login must not clear failed attempts against other accounts.
         return _session(request)
 
 
@@ -146,6 +147,7 @@ class SignupView(APIView):
             or not isinstance(data.get("password"), str)
             or not 0 < len(data["password"]) <= 1024
             or "\x00" in data["password"]
+            or any(0xD800 <= ord(c) <= 0xDFFF for c in data["password"])
         ):
             return Response(
                 {"detail": "Supply a username and password."}, status=400
@@ -181,7 +183,10 @@ class SignupView(APIView):
             validate_password(data["password"], user=candidate)
         except ValidationError as exc:
             return Response({"detail": " ".join(exc.messages)}, status=400)
-        if user_model.objects.filter(username__iexact=username).exists():
+        if (
+            username.lower() == settings.HIVORA_OWNER_USERNAME.lower()
+            or user_model.objects.filter(username__iexact=username).exists()
+        ):
             return Response(
                 {"detail": "That username is already taken."}, status=409
             )
