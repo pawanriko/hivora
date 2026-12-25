@@ -342,3 +342,8 @@ class Connector(models.Model):
 
     def __str__(self):
         return f"{self.kind}: {self.name}"
+
+
+class RecoveryCode(models.Model):
+    user = models.OneToOneField("auth.User", on_delete=models.CASCADE)
+    digest = models.CharField(max_length=64)
