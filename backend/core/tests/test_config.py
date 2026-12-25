@@ -69,3 +69,41 @@ class ConfigurationTests(SimpleTestCase):
         self.assertEqual(db["OPTIONS"]["sslmode"], "require")
         self.assertEqual(db["OPTIONS"]["channel_binding"], "require")
         self.assertTrue(db["DISABLE_SERVER_SIDE_CURSORS"])
+        self.assertEqual(config["SECURE_HSTS_SECONDS"], 31536000)
+        self.assertFalse(config["SECURE_HSTS_INCLUDE_SUBDOMAINS"])
+        self.assertFalse(config["SECURE_HSTS_PRELOAD"])
+        # No SMTP configured on Render: mail is dropped, never crashes.
+        self.assertFalse(config["HIVORA_EMAIL_CONFIGURED"])
+        self.assertTrue(config["EMAIL_BACKEND"].endswith("dummy.EmailBackend"))
+
+    def test_email_backend_selection_from_env(self):
+        key = secrets.token_urlsafe(64)
+        local = read_settings(DJANGO_SECRET_KEY=key)
+        self.assertTrue(local["EMAIL_BACKEND"].endswith("console.EmailBackend"))
+        smtp = read_settings(
+            DJANGO_SECRET_KEY=key,
+            EMAIL_HOST="smtp.example.com",
+            EMAIL_HOST_USER="mailer@example.com",
+        )
+        self.assertTrue(smtp["EMAIL_BACKEND"].endswith("smtp.EmailBackend"))
+        self.assertTrue(smtp["HIVORA_EMAIL_CONFIGURED"])
+        self.assertEqual(smtp["EMAIL_PORT"], 587)
+        self.assertTrue(smtp["EMAIL_USE_TLS"])
+        self.assertFalse(smtp["EMAIL_USE_SSL"])
+        self.assertEqual(smtp["DEFAULT_FROM_EMAIL"], "mailer@example.com")
+        ssl = read_settings(
+            DJANGO_SECRET_KEY=key,
+            EMAIL_HOST="smtp.example.com",
+            EMAIL_USE_SSL="true",
+        )
+        self.assertEqual(ssl["EMAIL_PORT"], 465)
+        self.assertFalse(ssl["EMAIL_USE_TLS"])
+        with self.assertRaises(ImproperlyConfigured):
+            read_settings(
+                DJANGO_SECRET_KEY=key,
+                EMAIL_HOST="smtp.example.com",
+                EMAIL_USE_TLS="true",
+                EMAIL_USE_SSL="true",
+            )
+        with self.assertRaises(ImproperlyConfigured):
+            read_settings(DJANGO_SECRET_KEY=key, EMAIL_PORT="not-a-port")

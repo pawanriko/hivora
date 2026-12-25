@@ -18,6 +18,9 @@ if not SECRET_KEY:
 
 ON_RENDER = is_true(os.getenv("RENDER", ""))
 HIVORA_OWNER_USERNAME = os.getenv("HIVORA_OWNER_USERNAME", "").strip()
+# Owner's Google allowlist address; also the owner's password-reset target
+# when no email is stored on the owner user row.
+HIVORA_OWNER_EMAIL = os.getenv("HIVORA_OWNER_EMAIL", "").strip().lower()
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 
@@ -66,6 +69,61 @@ if ON_RENDER:
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
     SECURE_HSTS_SECONDS = 31536000
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = False
+    SECURE_HSTS_PRELOAD = False
+
+# --- Account email (verification + password reset) -------------------------
+# Set EMAIL_HOST (plus EMAIL_HOST_USER / EMAIL_HOST_PASSWORD /
+# DEFAULT_FROM_EMAIL as your provider requires) to enable real delivery.
+# Without it, local development prints mail to the console and production
+# drops it with a log warning instead of crashing requests.
+EMAIL_HOST = os.getenv("EMAIL_HOST", "").strip()
+EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "").strip()
+EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
+EMAIL_USE_SSL = is_true(os.getenv("EMAIL_USE_SSL", ""))
+# STARTTLS by default; implicit SSL (port 465) replaces it, not adds to it.
+EMAIL_USE_TLS = is_true(os.getenv("EMAIL_USE_TLS", "" if EMAIL_USE_SSL else "true"))
+if EMAIL_USE_TLS and EMAIL_USE_SSL:
+    raise ImproperlyConfigured("Set only one of EMAIL_USE_TLS and EMAIL_USE_SSL.")
+try:
+    EMAIL_PORT = int(os.getenv("EMAIL_PORT", "").strip() or (465 if EMAIL_USE_SSL else 587))
+    EMAIL_TIMEOUT = int(os.getenv("EMAIL_TIMEOUT", "").strip() or 10)
+except ValueError:
+    raise ImproperlyConfigured("EMAIL_PORT and EMAIL_TIMEOUT must be integers.") from None
+if not 1 <= EMAIL_PORT <= 65535 or not 1 <= EMAIL_TIMEOUT <= 120:
+    raise ImproperlyConfigured("EMAIL_PORT or EMAIL_TIMEOUT is out of range.")
+DEFAULT_FROM_EMAIL = (
+    os.getenv("DEFAULT_FROM_EMAIL", "").strip()
+    or EMAIL_HOST_USER
+    or "Hivora <no-reply@localhost>"
+)
+SERVER_EMAIL = DEFAULT_FROM_EMAIL
+HIVORA_EMAIL_CONFIGURED = bool(EMAIL_HOST)
+if EMAIL_HOST:
+    EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+elif LOCAL_ONLY:
+    EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+else:
+    EMAIL_BACKEND = "django.core.mail.backends.dummy.EmailBackend"
+# Public origin used in emailed links, e.g. https://hivora.onrender.com.
+# Optional: without it links are built from the request host, which
+# ALLOWED_HOSTS already restricts. Set it if a custom domain is added.
+HIVORA_PUBLIC_BASE_URL = os.getenv("HIVORA_PUBLIC_BASE_URL", "").strip().rstrip("/")
+if HIVORA_PUBLIC_BASE_URL:
+    parsed_base = urlsplit(HIVORA_PUBLIC_BASE_URL)
+    if (
+        parsed_base.scheme not in ("https", "http")
+        or not parsed_base.hostname
+        or parsed_base.username is not None
+        or parsed_base.path
+        or parsed_base.query
+        or parsed_base.fragment
+        or (ON_RENDER and parsed_base.scheme != "https")
+    ):
+        raise ImproperlyConfigured(
+            "HIVORA_PUBLIC_BASE_URL must be an exact origin, HTTPS on Render."
+        )
+
 
 DATABASES = {
     "default": database_config(

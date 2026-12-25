@@ -31,13 +31,14 @@ function describe(error: unknown) {
   return error.message
 }
 
-type AuthMode = 'home' | 'signin' | 'signup' | 'recover'
+type AuthMode = 'home' | 'signin' | 'signup' | 'recover' | 'forgot'
 
 function currentMode(): AuthMode {
   if (oauthErrorMessage()) return 'signin'
   const path = location.pathname.replace(/\/$/, '')
   if (path === '/signup') return 'signup'
   if (path === '/recover') return 'recover'
+  if (path === '/forgot') return 'forgot'
   return path === '/signin' ? 'signin' : 'home'
 }
 
@@ -47,7 +48,10 @@ type Gate =
   | { state: 'checking' }
   | { state: 'error'; message: string }
   | { state: 'login'; message?: string; success?: boolean; oauth?: { google: boolean; github: boolean } }
-  | { state: 'signed-in'; username: string; isOwner: boolean }
+  | {
+      state: 'signed-in'; username: string; isOwner: boolean
+      email: string | null; emailVerified: boolean
+    }
 
 function oauthErrorMessage(): string | undefined {
   try {
@@ -112,12 +116,13 @@ function SaveCode({ code, done }: { code: string; done: () => void }) {
   </dialog>
 }
 
-export function AuthGate({ children }: { children: ReactNode }) {
+function SessionGate({ children }: { children: ReactNode }) {
   const [gate, setGate] = useState<Gate>({ state: 'checking' })
   const [pending, setPending] = useState(false)
   const [mode, setMode] = useState<AuthMode>(currentMode)
   const [code, setCode] = useState('')
   const recovering = mode === 'recover'
+  const forgot = mode === 'forgot'
   const [logoutError, setLogoutError] = useState('')
   const [check, setCheck] = useState<{ reason: CheckReason }>({ reason: 'initial' })
   function navigate(next: AuthMode, replace = false) {
@@ -167,7 +172,10 @@ export function AuthGate({ children }: { children: ReactNode }) {
         if (check.reason === 'logout') {
           setLogoutError('You are still signed in. Please try signing out again.')
         }
-        setGate({ state: 'signed-in', username: session.username, isOwner: session.is_owner })
+        setGate({
+          state: 'signed-in', username: session.username, isOwner: session.is_owner,
+          email: session.email, emailVerified: session.email_verified,
+        })
       } else {
         if (check.reason === 'logout') navigate('signin', true)
         setGate({ state: 'login', message: oauthErrorMessage(), oauth: session.oauth })
@@ -189,9 +197,19 @@ export function AuthGate({ children }: { children: ReactNode }) {
     setPending(true)
     setGate(current => current.state === 'login' ? { state: 'login', oauth: current.oauth } : current)
     try {
+      if (forgot) {
+        const detail = await api.requestPasswordReset(
+          String(form.get('identifier')).trim(),
+        )
+        setGate(current => ({
+          state: 'login', success: true, message: detail,
+          oauth: current.state === 'login' ? current.oauth : undefined,
+        }))
+        return
+      }
       const username = String(form.get('username')).trim()
       const password = String(form.get('password'))
-      if (mode !== 'signin' && password !== String(form.get('confirm'))) {
+      if ((mode === 'signup' || recovering) && password !== String(form.get('confirm'))) {
         setGate(current => ({ state: 'login', message: 'Passwords do not match.', oauth: current.state === 'login' ? current.oauth : undefined }))
         return
       }
@@ -201,12 +219,16 @@ export function AuthGate({ children }: { children: ReactNode }) {
         setGate({ state: 'login', success: true, message: 'Password updated. Sign in with your new password.', oauth: gate.state === 'login' ? gate.oauth : undefined })
         return
       }
+      const email = mode === 'signup' ? String(form.get('email') ?? '').trim() : ''
       const session = mode === 'signup'
-        ? await api.signup(username, password)
+        ? await api.signup(username, password, email || undefined)
         : await api.login(username, password)
       if (session.code) setCode(session.code)
       setMode('signin')
-      if (session.authenticated) setGate({ state: 'signed-in', username: session.username, isOwner: session.is_owner })
+      if (session.authenticated) setGate({
+        state: 'signed-in', username: session.username, isOwner: session.is_owner,
+        email: session.email, emailVerified: session.email_verified,
+      })
     } catch (error) {
       if (error instanceof ApiError && error.status === 403) recheck('expired')
       else setGate(current => ({ state: 'login', message: describe(error), oauth: current.state === 'login' ? current.oauth : undefined }))
@@ -251,6 +273,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   if (gate.state === 'signed-in') {
     return <AuthContext.Provider value={{ username: gate.username, isOwner: gate.isOwner, loggingOut: pending, logout, regenerate }}>
       {notice}
+      {!gate.emailVerified && <EmailBanner email={gate.email} />}
       {logoutError && <div className="auth-warning" role="alert">
         {logoutError}
         <button type="button" onClick={() => setLogoutError('')}>Dismiss</button>
@@ -271,8 +294,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
         <button type="button" onClick={() => recheck(check.reason)}>Retry</button>
       </>}
       {gate.state === 'login' && <>
-        <h1>{recovering ? 'Reset your password' : mode === 'signup' ? 'Create your workspace' : 'Sign in to your workspace'}</h1>
-        {!recovering && <>
+        <h1>{recovering || forgot ? 'Reset your password' : mode === 'signup' ? 'Create your workspace' : 'Sign in to your workspace'}</h1>
+        {!recovering && !forgot && <>
         <div className="oauth-buttons">
           <a className="oauth-button" href={gate.oauth?.google ? '/api/auth/oauth/google/start/' : undefined}
             role="link" aria-disabled={!gate.oauth?.google}>
@@ -293,6 +316,15 @@ export function AuthGate({ children }: { children: ReactNode }) {
         <div className="auth-divider" aria-hidden="true"><span>or</span></div>
         </>}
         <form key={mode} method="post" onSubmit={login}>
+          {forgot ? <>
+            <label>Username or email
+              <input name="identifier" autoComplete="username" required disabled={pending} />
+            </label>
+            <p className="oauth-note">
+              We will email a reset link if the account has an email address
+              on file. No email on file? Use your recovery code instead.
+            </p>
+          </> : <>
           <label>Username
             <input name="username" spellCheck={false} autoComplete="username" required disabled={pending}
               minLength={mode === 'signup' ? 3 : undefined}
@@ -300,6 +332,10 @@ export function AuthGate({ children }: { children: ReactNode }) {
               pattern={mode === 'signup' ? '[A-Za-z0-9][A-Za-z0-9._\\-]{2,29}' : undefined}
               title={mode === 'signup' ? 'Use 3–30 letters, numbers, dots, dashes or underscores. Start with a letter or number.' : undefined} />
           </label>
+          {mode === 'signup' &&
+            <label>Email (optional)
+              <input name="email" type="email" autoComplete="email" disabled={pending} />
+            </label>}
           {recovering && <label>Recovery code
             <input name="code" autoComplete="off" spellCheck={false} required disabled={pending} />
           </label>}
@@ -307,25 +343,33 @@ export function AuthGate({ children }: { children: ReactNode }) {
           {mode !== 'signin' && <>
             <PasswordField label="Confirm password" confirm creating pending={pending} />
             <p className="oauth-note">
-              {!recovering && 'Choose a username with 3–30 letters, numbers, dots, dashes or underscores. '}
+              {!recovering && 'Choose a username with 3–30 letters, numbers, dots, dashes or underscores. Email is optional, but without it password reset needs your recovery code. '}
               Use at least 8 characters and avoid common or all-number passwords.
             </p>
           </>}
+          </>}
           {gate.message && <p role={gate.success ? 'status' : 'alert'}>{gate.message}</p>}
           <button type="submit" disabled={pending}>
-            {recovering ? (pending ? 'Resetting…' : 'Reset password') : pending
+            {forgot ? (pending ? 'Sending…' : 'Email me a reset link')
+              : recovering ? (pending ? 'Resetting…' : 'Reset password') : pending
               ? (mode === 'signup' ? 'Creating account…' : 'Signing in…')
               : (mode === 'signup' ? 'Create account' : 'Sign in')}
           </button>
         </form>
         {mode === 'signin' && <p className="auth-switch">
           <button type="button" className="auth-switch-button" disabled={pending}
-            onClick={() => navigate('recover')}>
+            onClick={() => navigate('forgot')}>
             Forgot password?
           </button>
         </p>}
+        {(forgot || recovering) && <p className="auth-switch">
+          <button type="button" className="auth-switch-button" disabled={pending}
+            onClick={() => navigate(forgot ? 'recover' : 'forgot')}>
+            {forgot ? 'Use a recovery code instead' : 'Email me a reset link instead'}
+          </button>
+        </p>}
         <p className="auth-switch">
-          {recovering ? '' : mode === 'signup' ? 'Already have an account? ' : 'New to Hivora? '}
+          {recovering ? '' : mode === 'signup' ? 'Already have an account? ' : forgot ? 'Remembered it? ' : 'New to Hivora? '}
           <button type="button" className="auth-switch-button" disabled={pending}
             onClick={() => navigate(mode !== 'signin' ? 'signin' : 'signup')}>
             {mode !== 'signin' ? 'Sign in' : 'Create account'}
@@ -334,4 +378,123 @@ export function AuthGate({ children }: { children: ReactNode }) {
       </>}
     </section>
   </main>
+}
+
+function EmailBanner({ email }: { email: string | null }) {
+  const [dismissed, setDismissed] = useState(() => {
+    try { return !!sessionStorage.getItem('hivora.email-banner.dismissed') }
+    catch { return false }
+  })
+  const [message, setMessage] = useState('')
+  const [pending, setPending] = useState(false)
+  const [done, setDone] = useState(false)
+  if (dismissed || done) return null
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (pending) return
+    const value = String(new FormData(event.currentTarget).get('email') ?? '').trim()
+    setPending(true)
+    try {
+      const result = await api.resendVerification(value || undefined)
+      setMessage(result.detail)
+      if (result.email_verified) setDone(true)
+    } catch (error) {
+      setMessage(describe(error))
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return <div className="email-banner" role="status">
+    <form onSubmit={submit}>
+      <span>{email
+        ? 'Verify your email so you can reset your password if you forget it.'
+        : 'Add an email so you can reset your password if you forget it.'}</span>
+      <input name="email" type="email" autoComplete="email" required={!email}
+        defaultValue={email ?? ''} placeholder="you@example.com"
+        aria-label="Email address" disabled={pending} />
+      <button type="submit" disabled={pending}>
+        {pending ? 'Sending…' : email ? 'Resend verification' : 'Add email'}
+      </button>
+      <button type="button" disabled={pending} onClick={() => {
+        try { sessionStorage.setItem('hivora.email-banner.dismissed', '1') } catch { /* optional */ }
+        setDismissed(true)
+      }}>Dismiss</button>
+      {message && <span>{message}</span>}
+    </form>
+  </div>
+}
+
+function AccountAction({ kind }: { kind: 'reset' | 'verify' }) {
+  const token = new URLSearchParams(location.search).get('token') ?? ''
+  const [state, setState] = useState<'working' | 'form' | 'done' | 'error'>(
+    token ? (kind === 'verify' ? 'working' : 'form') : 'error',
+  )
+  const [message, setMessage] = useState(
+    token ? '' : 'This link is missing its token. Request a new one from the sign-in page.',
+  )
+  const [pending, setPending] = useState(false)
+
+  useEffect(() => {
+    if (kind !== 'verify' || !token) return
+    let cancelled = false
+    // Prime the CSRF token, then spend the verification token.
+    void api.session()
+      .then(() => api.verifyEmail(token))
+      .then(detail => { if (!cancelled) { setMessage(detail); setState('done') } })
+      .catch(error => {
+        if (!cancelled) { setMessage(describe(error)); setState('error') }
+      })
+    return () => { cancelled = true }
+  }, [kind, token])
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (pending) return
+    const form = new FormData(event.currentTarget)
+    const password = String(form.get('password'))
+    if (password !== String(form.get('confirm'))) {
+      setMessage('Passwords do not match.')
+      return
+    }
+    setPending(true)
+    try {
+      await api.session()
+      setMessage(await api.confirmPasswordReset(token, password))
+      setState('done')
+    } catch (error) {
+      setMessage(describe(error))
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return <main className="auth-page">
+    <section className="auth-card" aria-label={kind === 'reset' ? 'Reset password' : 'Verify email'}>
+      <div className="auth-brand"><BrandMark /> Hivora</div>
+      <h1>{kind === 'reset' ? 'Choose a new password' : 'Verify your email'}</h1>
+      {state === 'working' && <p role="status">Verifying…</p>}
+      {state === 'form' && <form method="post" onSubmit={submit}>
+        <PasswordField label="New password" creating pending={pending} />
+        <PasswordField label="Confirm password" confirm creating pending={pending} />
+        {message && <p role="alert">{message}</p>}
+        <button type="submit" disabled={pending}>
+          {pending ? 'Updating…' : 'Update password'}
+        </button>
+      </form>}
+      {(state === 'done' || state === 'error') && <>
+        <p role={state === 'error' ? 'alert' : 'status'}>{message}</p>
+        <p className="auth-switch"><a href="/">Go to sign in</a></p>
+      </>}
+    </section>
+  </main>
+}
+
+export function AuthGate({ children }: { children: ReactNode }) {
+  // Emailed links land on these paths; handle them before the session gate
+  // so they work whether or not the visitor is signed in.
+  if (location.pathname === '/reset-password') return <AccountAction kind="reset" />
+  if (location.pathname === '/verify-email') return <AccountAction kind="verify" />
+  return <SessionGate>{children}</SessionGate>
 }

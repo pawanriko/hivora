@@ -164,7 +164,9 @@ If disabled, check for missing or blank values. If sign-in fails, check the exac
 
 Save the one-time code shown at signup in a password manager. Existing members can choose **Profile → Regenerate recovery code** while signed in. Generating a code invalidates the previous one.
 
-Choose **Forgot password?** at sign-in, enter your username and code, then enter and confirm a new password. Save the replacement code and sign in again. Only the code hash is stored. Without a working session, password or code, there is no self-service recovery. Owner access is unchanged.
+Choose **Forgot password?** at sign-in. If the account has an email address on file, Hivora emails a reset link that expires in 1 hour (the response is identical whether or not the account exists). Signup email is optional; existing members can add one from the in-app banner, which also sends a verification link (valid 3 days). Unverified accounts are not locked out. Email delivery needs the `EMAIL_*` SMTP variables below; until they are set, those emails are dropped with a log warning and nothing else breaks.
+
+Alternatively choose **Use a recovery code instead**, enter your username and code, then enter and confirm a new password. Save the replacement code and sign in again. Only the code hash is stored. Without a working session, password, code or email on file, there is no self-service recovery. The owner can also reset by email via `HIVORA_OWNER_EMAIL`.
 
 ## Deploy to Render and Neon
 
@@ -188,7 +190,13 @@ Render Free spins down after 15 minutes without inbound traffic. The first reque
 | `OPENROUTER_API_KEY` | [OpenRouter](https://openrouter.ai/keys) · use free models. |
 | `OPENROUTER_MODEL` | Optional free model: `openrouter/free` (default) or any `:free` variant. Paid IDs are rejected. |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth web client. Enables Continue with Google. |
-| `HIVORA_OWNER_EMAIL` | Owner Google email (must be verified by Google). |
+| `HIVORA_OWNER_EMAIL` | Owner Google email (must be verified by Google). Also the owner's password-reset address when no email is stored on the owner account. |
+| `EMAIL_HOST` | SMTP server for verification / password-reset email, e.g. `smtp.gmail.com`. Unset: mail is printed to the console locally and dropped with a log warning in production. |
+| `EMAIL_PORT` | SMTP port. Defaults to 587 (STARTTLS) or 465 when `EMAIL_USE_SSL=true`. |
+| `EMAIL_HOST_USER` / `EMAIL_HOST_PASSWORD` | SMTP login. For Gmail use an app password, set only in the host's env settings, never in chat or code. |
+| `EMAIL_USE_TLS` / `EMAIL_USE_SSL` | STARTTLS (default true) or implicit SSL. Set at most one. |
+| `DEFAULT_FROM_EMAIL` | From address for account email. Defaults to `EMAIL_HOST_USER`. |
+| `HIVORA_PUBLIC_BASE_URL` | Optional public origin for emailed links, e.g. `https://hivora.onrender.com`. Defaults to the request host. |
 | `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | GitHub OAuth app. Enables Continue with GitHub. |
 | `HIVORA_OWNER_GITHUB_USERNAME` | Owner GitHub username. |
 | `ALLOWED_HOSTS` | Comma-separated hostnames you control, without schemes or ports. Local loopback is the default. Render's service hostname is added automatically. |

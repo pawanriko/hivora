@@ -7,7 +7,16 @@ from django.views.decorators.http import require_safe
 from django.views.generic import RedirectView
 
 from core.auth_views import (
-    LoginView, LogoutView, RecoverView, RegenerateCodeView, SessionView, SignupView,
+    EmailResendView,
+    EmailVerifyView,
+    LoginView,
+    LogoutView,
+    PasswordResetConfirmView,
+    PasswordResetRequestView,
+    RecoverView,
+    RegenerateCodeView,
+    SessionView,
+    SignupView,
 )
 from core.oauth_views import OAuthCallbackView, OAuthStartView
 
@@ -35,6 +44,26 @@ urlpatterns = [
     path("api/auth/recover/", RecoverView.as_view(), name="recover"),
     path("api/auth/regenerate/", RegenerateCodeView.as_view(), name="regenerate"),
     path("api/auth/logout/", LogoutView.as_view(), name="logout"),
+    path(
+        "api/auth/password-reset/request/",
+        PasswordResetRequestView.as_view(),
+        name="password-reset-request",
+    ),
+    path(
+        "api/auth/password-reset/confirm/",
+        PasswordResetConfirmView.as_view(),
+        name="password-reset-confirm",
+    ),
+    path(
+        "api/auth/email-verification/verify/",
+        EmailVerifyView.as_view(),
+        name="email-verify",
+    ),
+    path(
+        "api/auth/email-verification/resend/",
+        EmailResendView.as_view(),
+        name="email-resend",
+    ),
     path(
         "api/auth/oauth/<str:provider>/start/",
         OAuthStartView.as_view(),

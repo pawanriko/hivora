@@ -111,3 +111,23 @@ dialog.recovery { margin: auto; width: min(388px, 92vw); color: var(--text); }
   margin: 0; padding: 0; background: transparent; color: var(--muted);
 }
 .auth-card .password-toggle:hover { color: var(--accent); }
+
+.email-banner {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 13px;
+}
+.email-banner form {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+}
+.email-banner input {
+  font: inherit; padding: 7px 10px; border-radius: 8px;
+  border: 1px solid var(--border); background: var(--bg); color: var(--text);
+}
+.email-banner button {
+  font: inherit; font-weight: 600; padding: 7px 12px; border-radius: 8px;
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+  cursor: pointer;
+}
+.email-banner button:disabled { opacity: .68; }

@@ -222,14 +222,19 @@ async function auth(path: string, signal?: AbortSignal, body?: object): Promise<
     ? oauthRaw as { google: boolean; github: boolean }
     : { google: false, github: false }
   const isOwner = 'is_owner' in data && data.is_owner === true
+  const email = 'email' in data && typeof data.email === 'string' && data.email
+    ? data.email : null
+  const emailVerified = 'email_verified' in data && data.email_verified === true
   if (data.authenticated === true && typeof data.username === 'string' && data.username) {
     csrfToken = data.csrfToken
     return { authenticated: true, username: data.username, csrfToken, oauth, is_owner: isOwner,
+      email, email_verified: emailVerified,
       code: path === 'signup' ? recoveryCode(data) : undefined }
   }
   if (data.authenticated === false && data.username === null) {
     csrfToken = data.csrfToken
-    return { authenticated: false, username: null, csrfToken, oauth, is_owner: false }
+    return { authenticated: false, username: null, csrfToken, oauth, is_owner: false,
+      email: null, email_verified: false }
   }
   throw new ApiError(200, invalidData)
 }
@@ -295,9 +300,38 @@ export const api = {
   recover: async (username: string, recovery_code: string, password: string, confirm: string) =>
     recoveryCode(await request('/auth/recover/', undefined, { username, recovery_code, password, confirm })),
   regenerate: async () => recoveryCode(await request('/auth/regenerate/', undefined, {})),
-  signup: (username: string, password: string, signal?: AbortSignal) =>
-    auth('signup', signal, { username, password }),
+  signup: (username: string, password: string, email?: string, signal?: AbortSignal) =>
+    auth('signup', signal, email ? { username, password, email } : { username, password }),
   logout: (signal?: AbortSignal) => auth('logout', signal, {}),
+  async requestPasswordReset(identifier: string): Promise<string> {
+    const data = await request('/auth/password-reset/request/', undefined, { identifier })
+    if (!data || typeof data !== 'object' || !('detail' in data) ||
+        typeof data.detail !== 'string') throw new ApiError(200, invalidData)
+    return data.detail
+  },
+  async confirmPasswordReset(token: string, password: string): Promise<string> {
+    const data = await request('/auth/password-reset/confirm/', undefined, { token, password })
+    if (!data || typeof data !== 'object' || !('detail' in data) ||
+        typeof data.detail !== 'string') throw new ApiError(200, invalidData)
+    return data.detail
+  },
+  async verifyEmail(token: string): Promise<string> {
+    const data = await request('/auth/email-verification/verify/', undefined, { token })
+    if (!data || typeof data !== 'object' || !('detail' in data) ||
+        typeof data.detail !== 'string') throw new ApiError(200, invalidData)
+    return data.detail
+  },
+  async resendVerification(email?: string): Promise<{ detail: string; email_verified: boolean }> {
+    const data = await request(
+      '/auth/email-verification/resend/', undefined, email ? { email } : {},
+    )
+    if (!data || typeof data !== 'object' || !('detail' in data) ||
+        typeof data.detail !== 'string') throw new ApiError(200, invalidData)
+    return {
+      detail: data.detail,
+      email_verified: 'email_verified' in data && data.email_verified === true,
+    }
+  },
   async templates(signal?: AbortSignal): Promise<CrewTemplate[]> {
     const data = await request('/templates/', signal)
     if (!Array.isArray(data) || !data.every(isTemplate)) throw new ApiError(200, invalidData)

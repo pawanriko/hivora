@@ -316,6 +316,10 @@ class UserProfile(models.Model):
     answers = models.JSONField(default=dict, blank=True)
     onboarding_completed = models.BooleanField(default=False)
     tour_completed = models.BooleanField(default=False)
+    # The address itself lives on auth.User.email. Existing users default
+    # to unverified and are NOT locked out; enforcement is a product call.
+    email_verified = models.BooleanField(default=False)
+    email_verified_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
