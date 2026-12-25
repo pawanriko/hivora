@@ -244,7 +244,7 @@ export function Canvas({ agents, run, goal, selected, onSelect, replayStep, fitK
   const spacing = camera.zoom * (camera.zoom < .5 ? 48 : 24)
   const mapWidth = box.width + 96, mapHeight = box.height + 96
 
-  return <div className="hv-canvas" data-portrait={portrait}>
+  return <div className="hv-canvas" data-portrait={portrait} data-compact={camera.zoom < .75}>
     <div ref={surface} className="hv-plane" role="group" aria-label="Workflow canvas"
       data-dragging={!!dragging}
       onPointerDown={down} onPointerMove={move} onPointerUp={end} onPointerCancel={end}
