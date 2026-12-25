@@ -36,7 +36,7 @@ function AgentForm({ agent, busy, onSave, onCancel }: {
     return data
   })
   // Compare against the values actually presented when this form opened.
-  // A catalogue refresh must not turn untouched fields into PATCH writes.
+  // A catalog refresh must not turn untouched fields into PATCH writes.
   const [original] = useState(form)
   const [slugEdited, setSlugEdited] = useState(!!agent)
   const [dirty, setDirty] = useState(false)
@@ -78,7 +78,7 @@ function AgentForm({ agent, busy, onSave, onCancel }: {
   })
   return <form className="agent-form" data-dirty={dirty} onSubmit={submit}>
     <div className="agent-form-heading"><div><h2>{agent ? 'Edit agent' : 'Create agent'}</h2>
-      <p>{agent ? 'Update this agent for future workflows.' : 'Add a specialist to the agent catalogue.'}</p></div>
+      <p>{agent ? 'Update this agent for future workflows.' : 'Add a specialist to the agent catalog.'}</p></div>
       <button type="button" onClick={cancel} disabled={busy}>Cancel</button>
     </div>
     <fieldset className="agent-form-fields" disabled={busy}><div className="agent-form-grid">
@@ -139,7 +139,7 @@ export function AgentManager({ agents, loading, error, busy, onRefresh, onSave }
   }
   return <section className="agent-manager" aria-label="Agent management">
     <div className="agent-list">
-      <div className="agent-list-heading"><h2>Catalogue</h2><button type="button" onClick={() => choose(null)} disabled={busy}>New agent</button></div>
+      <div className="agent-list-heading"><h2>Catalog</h2><button type="button" onClick={() => choose(null)} disabled={busy}>New agent</button></div>
       <p className="agent-help">Changes apply to future runs in your workspace. Existing runs keep their original plan.</p>
       {loading && <div className="hp-skeleton" role="status" aria-label="Loading agents"><i /><i /><i /></div>}
       {error && <div role="alert" className="agent-error">{error} <button type="button" onClick={onRefresh}>Retry</button></div>}
