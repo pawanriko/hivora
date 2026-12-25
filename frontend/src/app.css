@@ -331,10 +331,10 @@
   *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; }
 }
 @media (min-width: 1001px) {
-  .app-shell:has(.result-details) { height: auto; min-height: 100dvh; }
-  .app-shell:has(.result-details) .workspace-layout { min-height: calc(100dvh - 64px); }
-  .app-shell:has(.result-details) .workspace-main { min-height: calc(100dvh - 64px); overflow: visible; }
-  .app-shell:has(.result-details) .editor-body { flex: 1 0 540px; min-height: 540px; }
+  .app-shell:has(.result-details, .step-review, .run-trace) { height: auto; min-height: 100dvh; }
+  .app-shell:has(.result-details, .step-review, .run-trace) .workspace-layout { min-height: calc(100dvh - 64px); }
+  .app-shell:has(.result-details, .step-review, .run-trace) .workspace-main { min-height: calc(100dvh - 64px); overflow: visible; }
+  .app-shell:has(.result-details, .step-review, .run-trace) .editor-body { flex: 1 0 540px; min-height: 540px; }
 }
 
 .app-toast {
