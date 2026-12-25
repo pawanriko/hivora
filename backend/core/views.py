@@ -2,13 +2,15 @@
 from django.db import DatabaseError, connection, transaction
 from django.db.models import Prefetch, Q
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework import generics, serializers, status
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from . import __version__
-from .audit import record_agent, record_automation, record_decision
+from .audit import record_agent, record_automation, record_decision, record_run_finished, record_retry
+from .budgets import budget_problem
 from .models import Agent, ApprovalItem, Automation, Run, Task
 from .permissions import IsOwner, is_owner
 from .provider_keys import owner_user, provider_configured
@@ -23,6 +25,7 @@ from .queue import (
 from .serializers import (
     AgentSerializer,
     ApprovalSerializer,
+    ApprovalEditSerializer,
     AutomationSerializer,
     ManagedAgentSerializer,
     RunDetailSerializer,
@@ -149,11 +152,13 @@ class RunPage(serializers.Serializer):
     )
 
 
-def queue_response(goal, user=None, automation=None):
+def queue_response(goal, user=None, automation=None, *, budget=None, source_run=None):
     try:
         # Capture the queued snapshot before the worker starts on commit.
         with transaction.atomic():
-            run = enqueue_run(goal, automation=automation, user=user)
+            run = enqueue_run(
+                goal, automation=automation, user=user, budget=budget, source_run=source_run
+            )
             result = detailed_runs().get(pk=run.pk)
             data = RunDetailSerializer(result).data
     except UnsafeGoal as exc:
@@ -182,7 +187,9 @@ class RunList(APIView):
     def post(self, request):
         payload = RunInputSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        return queue_response(payload.validated_data["goal"], user=request.user)
+        options = dict(payload.validated_data)
+        goal = options.pop("goal")
+        return queue_response(goal, user=request.user, budget=options)
 
 
 class Rerun(APIView):
@@ -193,44 +200,110 @@ class Rerun(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         original = get_object_or_404(
-            Run.objects.only("goal").filter(user_scope(request.user)), pk=pk
+            Run.objects.filter(user_scope(request.user)), pk=pk
         )
         self.check_object_permissions(request, original)
         # The fresh run cannot inherit task outputs, approvals, or worker ownership.
-        return queue_response(original.goal, user=request.user)
+        return queue_response(original.goal, user=request.user, source_run=original)
+
+
+def _queue_checkpoint(run):
+    run.status = Run.Status.QUEUED
+    run.finished_at = None
+    run.final_result = ""
+    run.save(update_fields=["status", "finished_at", "final_result"])
+    transaction.on_commit(kick_worker)
+
+
+def _finish_gate(item, instruction):
+    run = Run.objects.select_for_update().get(pk=item.run_id)
+    task = get_object_or_404(run.tasks, pk=item.task_id)
+    if run.status != Run.Status.PAUSED or task.status != Task.Status.PENDING:
+        raise serializers.ValidationError({"detail": "This step is no longer waiting."})
+    if item.status == ApprovalItem.Status.REJECTED:
+        run.status = Run.Status.FAILED
+        run.finished_at = timezone.now()
+        run.final_result = f"Stopped because you rejected the step “{task.title}”."
+        run.tasks.filter(status=Task.Status.PENDING).update(
+            status=Task.Status.SKIPPED, finished_at=run.finished_at
+        )
+        run.save(update_fields=["status", "finished_at", "final_result"])
+        record_run_finished(run)
+        return
+    if instruction is not None:
+        task.instruction = instruction
+        task.save(update_fields=["instruction"])
+    _queue_checkpoint(run)
 
 
 class DecideApproval(APIView):
     @transaction.atomic
     def post(self, request, pk, decision):
+        instruction = None
         if request.data != {}:
-            return Response(
-                {
-                    "detail": "Send an empty body or {}. The URL determines the decision."
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        # Only a pending row can change. Concurrent decisions compete in a
-        # single SQL UPDATE, including on SQLite where row locks are absent.
-        changed = ApprovalItem.objects.filter(
-            pk=pk,
-            status=ApprovalItem.Status.PENDING,
-            run__in=Run.objects.filter(user_scope(request.user)),
-        ).update(status=decision)
-        item = get_object_or_404(
-            ApprovalItem.objects.filter(
-                run__in=Run.objects.filter(user_scope(request.user))
-            ),
-            pk=pk,
+            if decision != ApprovalItem.Status.APPROVED:
+                return Response({"detail": "Send {} to reject."}, status=400)
+            edit = ApprovalEditSerializer(data=request.data)
+            edit.is_valid(raise_exception=True)
+            instruction = edit.validated_data["instruction"]
+
+        # Claim first, including on SQLite where select_for_update is a no-op.
+        # Failed validation rolls back both the decision and all run changes.
+        choices = ApprovalItem.objects.filter(
+            run__in=Run.objects.filter(user_scope(request.user)), pk=pk
         )
+        pending = choices.filter(status=ApprovalItem.Status.PENDING)
+        if instruction is not None:
+            pending = pending.filter(task_id__isnull=False)
+        changed = pending.update(status=decision)
+        item = get_object_or_404(choices)
+        if instruction is not None and item.task_id is None:
+            return Response({"detail": "Only step instructions can be edited."}, status=400)
         if changed:
+            if item.task_id is not None:
+                _finish_gate(item, instruction)
             record_decision(item)
-        if item.status != decision:
+        elif item.status != decision or (
+            instruction is not None and not item.run.tasks.filter(
+                pk=item.task_id, instruction=instruction
+            ).exists()
+        ):
             return Response(
                 {"detail": "This decision is final.", "status": item.status},
                 status=status.HTTP_409_CONFLICT,
             )
         return Response(ApprovalSerializer(item).data)
+
+
+class RetryTask(APIView):
+    @transaction.atomic
+    def post(self, request, pk, task_id):
+        if request.data != {}:
+            return Response({"detail": "Send {} to retry this step."}, status=400)
+        run = get_object_or_404(
+            Run.objects.select_for_update().filter(user_scope(request.user)), pk=pk
+        )
+        task = get_object_or_404(run.tasks, pk=task_id)
+        if (run.status != Run.Status.FAILED or not task.retryable
+                or task.status != Task.Status.FAILED or budget_problem(run)):
+            return Response({"detail": "This step cannot be retried."}, status=409)
+
+        # Do not run historical or out-of-scope agent bindings with the
+        # current user's provider credentials.
+        enabled = Agent.for_user(run.user).filter(enabled=True)
+        if run.tasks.exclude(agent__in=enabled).exists():
+            return Response({"detail": "A required agent is unavailable."}, status=409)
+        # Keep all completed tasks, approval decisions, outputs and receipts.
+        # Another failed sibling remains failed until explicitly retried.
+        run.tasks.filter(Q(pk=task.pk) | Q(status=Task.Status.SKIPPED)).update(
+            status=Task.Status.PENDING, retryable=False, started_at=None, finished_at=None
+        )
+        _queue_checkpoint(run)
+        record_retry(task)
+        return Response(
+            RunDetailSerializer(detailed_runs(request.user).get(pk=pk)).data,
+            status=status.HTTP_202_ACCEPTED,
+        )
 
 
 class AutomationList(generics.ListCreateAPIView):
