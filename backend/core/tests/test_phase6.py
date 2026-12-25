@@ -197,7 +197,7 @@ class OAuthTests(TestCase):
         with patch(
             "core.oauth_views._exchange_code", return_value="test-token"
         ) as exchange, patch(
-            "core.oauth_views._fetch_identity", return_value=identity
+            "core.oauth_views._fetch_identity", return_value=("123", identity)
         ):
             response = self.client.get(
                 f"/api/auth/oauth/{provider}/callback/",
@@ -241,11 +241,13 @@ class OAuthTests(TestCase):
         self.assertFalse(logout.json()["authenticated"])
 
     @patch.dict(os.environ, GOOGLE_ENV, clear=True)
-    def test_google_wrong_account_rejected(self):
+    def test_google_member_signup(self):
         location = self.start("google")
         response = self.callback("google", location, "someone-else@example.com")
-        self.assertEqual(response["Location"], "/?auth_error=google")
-        self.assertFalse(self.client.get("/api/auth/session/").json()["authenticated"])
+        self.assertEqual(response["Location"], "/")
+        session = self.client.get("/api/auth/session/").json()
+        self.assertTrue(session["authenticated"])
+        self.assertFalse(session["is_owner"])
 
     @patch.dict(os.environ, GITHUB_ENV, clear=True)
     def test_github_owner_login_case_insensitive(self):
@@ -256,11 +258,13 @@ class OAuthTests(TestCase):
         self.assertTrue(self.client.get("/api/auth/session/").json()["authenticated"])
 
     @patch.dict(os.environ, GITHUB_ENV, clear=True)
-    def test_github_wrong_account_rejected(self):
+    def test_github_member_signup(self):
         location = self.start("github")
         response = self.callback("github", location, "not-pawan")
-        self.assertEqual(response["Location"], "/?auth_error=github")
-        self.assertFalse(self.client.get("/api/auth/session/").json()["authenticated"])
+        self.assertEqual(response["Location"], "/")
+        session = self.client.get("/api/auth/session/").json()
+        self.assertTrue(session["authenticated"])
+        self.assertFalse(session["is_owner"])
 
     @patch.dict(os.environ, GOOGLE_ENV, clear=True)
     def test_bad_state_rejected_without_token_exchange(self):
