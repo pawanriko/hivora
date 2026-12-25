@@ -269,7 +269,7 @@ function RunSummary({ run, step, busy, onDecide }: {
 const views = {
   workflow: { title: 'Workflow canvas', icon: 'network', description: '' },
   chat: { title: 'Automation chat', icon: 'message-circle', description: 'Describe it in plain words — create and edit automations by chatting' },
-  agents: { title: 'Agent management', icon: 'layers', description: 'Manage your specialist catalogue' },
+  agents: { title: 'Agent management', icon: 'layers', description: 'Manage your specialist catalog' },
   automations: { title: 'Automations', icon: 'zap', description: 'Saved workflows you can run or schedule' },
   executions: { title: 'Execution history', icon: 'history', description: 'Previous workflow runs' },
   providers: { title: 'Providers', icon: 'activity', description: 'Check model access and usage' },
@@ -464,7 +464,7 @@ export default function App() {
               <p>{view === 'workflow' ? `${agents.length + 2} nodes · ${agents.length} agents` : views[view].description}</p>
             </div>
           </div>
-          <div className="connection" title={seeded ? 'Agent catalogue loaded from Django' : 'Connect and seed the Django API'}>
+          <div className="connection" title={seeded ? 'Agent catalog loaded from Django' : 'Connect and seed the Django API'}>
             <i data-connected={seeded} /><span>{workflow.loading ? 'Connecting' : seeded ? 'API connected' : connected ? 'Agents not seeded' : 'API unavailable'}</span>
           </div>
         </div>
@@ -493,9 +493,9 @@ export default function App() {
           : view === 'agents' ? (isOwner
             ? <AgentManager agents={workflow.managedAgents} loading={workflow.agentsLoading}
               error={workflow.agentError} busy={workflow.busy} onRefresh={() => void workflow.reloadManagedAgents()} onSave={saveAgent} />
-            : <section className="agent-manager" aria-label="Agent catalogue">
+            : <section className="agent-manager" aria-label="Agent catalog">
                 <div className="agent-list">
-                  <div className="agent-list-heading"><h2>Catalogue</h2></div>
+                  <div className="agent-list-heading"><h2>Catalog</h2></div>
                   <p className="agent-help">These built-in agents belong to your workspace. Choose them in a goal or automation.</p>
                   {catalogueAgents.map(item => <div className="agent-list-item" key={item.slug}>
                     <Icon name={item.icon} size={17} /><span><strong>{item.name}</strong><small>{item.enabled ? item.role : 'Disabled'}</small></span>
