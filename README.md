@@ -1,6 +1,6 @@
 # Hivora
 
-Hivora is a single-user AI workflow workspace. An Orchestrator plans a goal, specialist agents produce text in parallel waves, and a Code Reviewer checks implementation proposals. The canvas shows progress, and the owner can inspect results and record approval decisions.
+Hivora is a multi-user AI workflow workspace. An Orchestrator plans a goal, specialist agents produce text in parallel waves, and a Code Reviewer checks implementation proposals. The canvas shows progress, and the owner can inspect results and record approval decisions.
 
 ## Architecture
 
@@ -75,14 +75,18 @@ Open [http://localhost:5173](http://localhost:5173) and sign in. Vite proxies `/
 
 Use free plans with billing disabled. If a signup requires a card or upgrade, stop. Provider eligibility and quotas can change. A model ID cannot prevent charges on a billed account. Free-tier Gemini data may be used to improve Google products under its terms. Avoid sensitive goals.
 
-## Owner sign-in with Google and GitHub
+## Google and GitHub signup and sign-in (v0.11.0)
 
-Each provider works independently. Keep the existing active staff or superuser account and its `HIVORA_OWNER_USERNAME` unchanged. OAuth signs in to that account only. It never creates accounts. Members continue to use passwords.
+Anyone can sign in with either configured provider. The first sign-in creates a member account without a usable password. Return with the same provider. Google requires a verified email and uses its stable subject ID. GitHub uses the numeric account ID and works with private email. Hivora ignores GitHub profile emails. If a Google email matches an existing account, use the original sign-in method. Hivora refuses automatic linking.
+
+Members have separate built-in agent copies, workflows, runs, automations and saved keys. Existing agent rows remain in the owner workspace. Member automations that referenced a custom owner agent need a replacement step.
+
+Keep the active staff or superuser account, `HIVORA_OWNER_USERNAME` and both existing owner identifiers unchanged. The owner email and GitHub username select that workspace on first login. Confirm both values still belong to the owner before rollout. The first successful owner login pins each provider ID. A different ID cannot subsequently claim that workspace by reusing the same name or email.
 
 ### Google
 
 1. In [Google Cloud Console](https://console.cloud.google.com/), select or create a project. Open **Google Auth Platform → Branding → Get started** if prompted. Enter Hivora, a support email and a developer contact email.
-2. Under **Audience**, choose **External** for a personal Google account. In Testing, add the owner's Google email under **Test users**. For an organization-only project, use Internal only if the owner belongs to that organization.
+2. Under **Audience**, choose **External** and publish to **In production** for public access. Testing mode can restrict sign-in to test users.
 3. Under **Data Access**, select the basic OpenID, email and profile scopes (`openid`, `userinfo.email`, `userinfo.profile`).
 4. Go to **Clients → Create client → Web application**. Name it Hivora. Under **Authorized redirect URIs**, add exactly the following URL, including the final slash.
 
@@ -101,7 +105,7 @@ Each provider works independently. Keep the existing active staff or superuser a
 
 ### Render and verification
 
-Open **Render Dashboard → Hivora web service → Environment → Edit**. Add the three variables for each provider you want. Keep secrets out of Git, frontend variables, screenshots and chat.
+Open **Render Dashboard → Hivora web service → Environment → Edit**. Set the client ID and secret for each provider. Owner identifiers are optional for public signup. Keep secrets out of Git, frontend variables, screenshots and chat.
 
 | Variable | Value |
 | --- | --- |
@@ -112,9 +116,9 @@ Open **Render Dashboard → Hivora web service → Environment → Edit**. Add t
 | `GITHUB_CLIENT_SECRET` | Secret generated for that OAuth App |
 | `HIVORA_OWNER_GITHUB_USERNAME` | Owner's GitHub login without @, not the display name or email |
 
-Choose **Save and deploy** and wait for the deployment to go live. In a private window, open [the session endpoint](https://hivora.onrender.com/api/auth/session/). Each configured provider should be `true` under `oauth`. This checks that all three values are present. To verify the credentials, open the home page, sign in with the allowed account, check **Profile → Owner**, then sign out and repeat for the other provider.
+Choose **Save and deploy** and wait for the deployment to go live. In a private window, open [the session endpoint](https://hivora.onrender.com/api/auth/session/). Each configured provider should be `true` under `oauth`. This checks client credential presence only. To verify the credentials, open the home page, sign in with the owner account, check **Profile → Owner**, then sign out and repeat for the other provider.
 
-If disabled, check for missing or blank values. If sign-in fails, check the exact HTTPS callback, client pairing, test audience and owner identity. Start again in the same browser within ten minutes. Update the allowlist before relinquishing a GitHub username or email address since another person may later claim it.
+If disabled, check for missing or blank values. If sign-in fails, check the exact HTTPS callback, client pairing, test audience and owner identity. Start again in the same browser within ten minutes. Update owner settings before relinquishing a GitHub username or email address since another person may later claim it.
 
 ## Password recovery for members
 
@@ -143,10 +147,10 @@ Render Free spins down after 15 minutes without inbound traffic. The first reque
 | `GEMINI_MODEL` | Optional allowlisted model ID from Gemini docs. Default `gemini-3.5-flash-lite`. |
 | `OPENROUTER_API_KEY` | [OpenRouter](https://openrouter.ai/keys) · use free models. |
 | `OPENROUTER_MODEL` | Optional free model: `openrouter/free` (default) or any `:free` variant. Paid IDs are rejected. |
-| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth web client. Enables Continue with Google together with `HIVORA_OWNER_EMAIL`. |
-| `HIVORA_OWNER_EMAIL` | The only Google email allowed to sign in (must be verified by Google). |
-| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | GitHub OAuth app. Enables Continue with GitHub together with `HIVORA_OWNER_GITHUB_USERNAME`. |
-| `HIVORA_OWNER_GITHUB_USERNAME` | The only GitHub login allowed to sign in. |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth web client. Enables Continue with Google. |
+| `HIVORA_OWNER_EMAIL` | Owner Google email (must be verified by Google). |
+| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | GitHub OAuth app. Enables Continue with GitHub. |
+| `HIVORA_OWNER_GITHUB_USERNAME` | Owner GitHub username. |
 | `ALLOWED_HOSTS` | Comma-separated hostnames you control, without schemes or ports. Local loopback is the default. Render's service hostname is added automatically. |
 | `CSRF_TRUSTED_ORIGINS` | Optional comma-separated full HTTPS origins for extra trusted domains. Same-origin requests need no entry. |
 | `VITE_API_URL` | Frontend build setting, defaults to `/api`. Keep it same-origin. Never put secrets in `VITE_` variables. |
@@ -222,7 +226,7 @@ The public health endpoint checks database connectivity and returns readiness pl
 
 ## API
 
-All endpoints require the owner session except the health and session bootstrap endpoints and login. For writes use the latest session CSRF token in `X-CSRFToken` and keep the browser's session cookie.
+Workspace endpoints require a session. Administrative actions require the owner. For writes use the latest session CSRF token in `X-CSRFToken` and keep the browser's session cookie.
 
 | Method | Endpoint |
 | --- | --- |
@@ -278,7 +282,7 @@ Future work includes durable workers, token-level streaming, independently tampe
 ## Phase 6: OpenRouter, OAuth sign-in, automations, Mono theme
 
 - **OpenRouter** is the third provider (Groq → Gemini → OpenRouter). Default model `openrouter/free`; any `:free` variant is allowed via `OPENROUTER_MODEL`, paid model IDs are rejected so credits cannot be spent by typo. Free models are rate-limited by OpenRouter.
-- **Sign in** offers username/password plus Continue with Google / Continue with GitHub. OAuth uses authorization code + PKCE, creates no users, and only the allowlisted owner identity (`HIVORA_OWNER_EMAIL` / `HIVORA_OWNER_GITHUB_USERNAME`) is accepted; everyone else is rejected. Buttons stay disabled with a note until the server env vars are set. Redirect URIs to register: `https://hivora.onrender.com/api/auth/oauth/google/callback/` and `https://hivora.onrender.com/api/auth/oauth/github/callback/`.
+- **Sign in** offers username/password plus Continue with Google / Continue with GitHub. OAuth uses authorization code + PKCE and single-use session state. A missing client ID or secret disables the corresponding button. Redirect URIs to register: `https://hivora.onrender.com/api/auth/oauth/google/callback/` and `https://hivora.onrender.com/api/auth/oauth/github/callback/`.
 - **Automations** are saved workflows with full create/edit/delete, ordered agent steps (empty = Orchestrator plans), provider/model choice, trigger and enabled flag. Run now executes immediately; hourly/daily/weekly fire opportunistically when the service wakes or the Automations page is opened.
 - **Mono** theme (black + grey + white), smaller zoom/theme controls, and a profile button with Sign out below it.
 
@@ -324,10 +328,8 @@ Future work includes durable workers, token-level streaming, independently tampe
 ## v0.9.0 — public signup & multi-user workspaces (24 Dec 2026)
 
 - Anyone can now create an account from the login page (username +
-  password, rate-limited, Django password validators). Google/GitHub
-  sign-in stays owner-only.
-- Runs, automations and audit entries are scoped per user; the agent
-  catalogue is shared and owner-managed. Legacy owner rows are assigned
+  password, rate-limited, Django password validators).
+- Runs, automations and audit entries are scoped per user. Legacy owner rows are assigned
   to the owner account by migration.
 - Server environment provider keys are owner-only: other accounts use
   their own saved keys from the Connectors page.
