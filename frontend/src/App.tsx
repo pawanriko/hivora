@@ -1,3 +1,5 @@
+import { RunTrace } from './RunTrace'
+import { StepActions, type StepActionsProps } from './StepActions'
 import { Skeleton } from './Skeleton'
 import { useEffect, useRef, useState } from 'react'
 import { BrandMark, Icon } from './Icon'
@@ -152,16 +154,15 @@ function report(run: RunDetail) {
       ...usage(t), '', 'Agent:', '', code(t.agent.name), '', 'Title:', '', code(t.title),
       '', 'Instruction:', '', code(t.instruction), '', 'Output:', '', code(t.output || '(no output yet)'),
     ]) : ['', 'No tasks recorded.']),
-    '', '## Approvals', '', 'Decisions are records only.',
+    '', '## Approvals', '', 'Step approvals resume paused runs. External action decisions are records only.',
     ...(run.approvals.length ? run.approvals.flatMap(a => [
       '', `### Approval #${a.id}`, '', '- Status: ' + a.status, '- Created: ' + a.created_at, '', code(a.action),
     ]) : ['', 'No approvals recorded.']),
   ].join('\n') + '\n'
 }
 
-function RunSummary({ run, step, busy, onDecide }: {
-  run: RunDetail | null; step: number | null; busy: boolean
-  onDecide: (id: number, action: 'approve' | 'reject') => Promise<void>
+function RunSummary({ run, step, busy, onDecide, onRetry }: StepActionsProps & {
+  run: RunDetail | null; step: number | null
 }) {
   const [expanded, setExpanded] = useState(true)
   const [notice, setNotice] = useState('')
@@ -238,6 +239,7 @@ function RunSummary({ run, step, busy, onDecide }: {
         <ul>{run.final_result.slice('All providers unavailable ('.length).replace(/\)\.$/, '').split('; ')
           .map((reason, index) => <li key={index}>{reason}</li>)}</ul>
       </div>}
+    {run && step === null && <StepActions run={run} busy={busy} onDecide={onDecide} onRetry={onRetry} />}
     {expanded && run && step === null && <div className="result-details">
       <div className="result-section">
         <div className="result-heading"><h3>Final result</h3><div className="report-actions">
@@ -256,14 +258,16 @@ function RunSummary({ run, step, busy, onDecide }: {
         {run.approvals.length === 0 && <p>No decisions requested.</p>}
         {run.approvals.map(item => <div className="approval-row" key={item.id}>
           <div><strong>{item.action}</strong><span className="approval-state" data-status={item.status}>{item.status}</span></div>
-          {item.status === 'pending' && <div className="approval-actions">
+          {item.task_id == null && item.status === 'pending' && <div className="approval-actions">
             <button type="button" disabled={busy || step !== null} onClick={() => void onDecide(item.id, 'approve')}>Approve</button>
             <button type="button" disabled={busy || step !== null} onClick={() => void onDecide(item.id, 'reject')}>Reject</button>
           </div>}
         </div>)}
-        <p>Decisions are recorded by the API. No external action is taken.</p>
+        {run.approvals.some(item => item.task_id == null) &&
+          <p>External action requests are recorded only. Approval does not perform the action.</p>}
       </div>
     </div>}
+    {run && step === null && <RunTrace run={run} />}
     {notice && <div className="notice" role="status">{notice}</div>}
   </section>
 }
@@ -417,6 +421,7 @@ export default function App() {
   useEffect(() => {
     function keydown(event: KeyboardEvent) {
       if (event.defaultPrevented || event.repeat) return
+      if (event.target instanceof Element && event.target.closest('.step-review, dialog[open]')) return
       if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && view === 'workflow') {
         event.preventDefault()
         if (!workflow.busy && !workflow.loading && workflow.catalogue === 'ready' &&
@@ -458,6 +463,7 @@ export default function App() {
     </header>
     <div className="workspace-layout">
       <Sidebar agents={agents} loading={workflow.loading} statuses={statuses} run={run} goal={workflow.goal} setGoal={workflow.setGoal}
+        limits={workflow.limits} setLimits={workflow.setLimits}
         selected={selected} onSelect={select} collapsed={leftCollapsed} onToggle={() => setLeftCollapsed(v => !v)}
         view={view} onView={changeView} busy={workflow.busy || step !== null} />
       <main className="workspace-main" tabIndex={-1} id="workspace">
@@ -496,7 +502,7 @@ export default function App() {
             <Canvas agents={agents} run={run} goal={workflow.goal} selected={selected} onSelect={select} replayStep={step} fitKey={Number(leftCollapsed) + 2 * Number(rightCollapsed)} />
             <Inspector node={node} run={run} collapsed={rightCollapsed} onToggle={() => setRightCollapsed(v => !v)} />
           </div>
-          <RunSummary key={run?.id ?? 'empty'} run={run} step={step} busy={workflow.busy} onDecide={workflow.decide} />
+          <RunSummary key={run?.id ?? 'empty'} run={run} step={step} busy={workflow.busy} onDecide={workflow.decide} onRetry={workflow.retryStep} />
 
         </> : view === 'chat' ? <AutomationChat onOpenAutomations={() => changeView('automations')} />
           : view === 'automations' ? <Automations agents={catalogueAgents}
