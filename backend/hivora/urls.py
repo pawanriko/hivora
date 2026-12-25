@@ -6,7 +6,9 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_safe
 from django.views.generic import RedirectView
 
-from core.auth_views import LoginView, LogoutView, SessionView, SignupView
+from core.auth_views import (
+    LoginView, LogoutView, RecoverView, RegenerateCodeView, SessionView, SignupView,
+)
 from core.oauth_views import OAuthCallbackView, OAuthStartView
 
 
@@ -30,6 +32,8 @@ urlpatterns = [
     path("api/auth/session/", SessionView.as_view(), name="session"),
     path("api/auth/login/", LoginView.as_view(), name="login"),
     path("api/auth/signup/", SignupView.as_view(), name="signup"),
+    path("api/auth/recover/", RecoverView.as_view(), name="recover"),
+    path("api/auth/regenerate/", RegenerateCodeView.as_view(), name="regenerate"),
     path("api/auth/logout/", LogoutView.as_view(), name="logout"),
     path(
         "api/auth/oauth/<str:provider>/start/",
