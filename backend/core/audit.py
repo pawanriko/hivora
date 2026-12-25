@@ -58,6 +58,14 @@ def record_run_created(run):
     )
 
 
+def record_retry(task):
+    AuditEntry.objects.create(
+        user=task.run.user,
+        event=Event.TASK_RETRIED,
+        details={"run_id": task.run_id, "task_id": task.pk},
+    )
+
+
 def record_run_finished(run):
     AuditEntry.objects.create(
         user=run.user,
