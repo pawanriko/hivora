@@ -75,6 +75,47 @@ Open [http://localhost:5173](http://localhost:5173) and sign in. Vite proxies `/
 
 Use free plans with billing disabled. If a signup requires a card or upgrade, stop. Provider eligibility and quotas can change. A model ID cannot prevent charges on a billed account. Free-tier Gemini data may be used to improve Google products under its terms. Avoid sensitive goals.
 
+## Owner sign-in with Google and GitHub
+
+Each provider works independently. Keep the existing active staff or superuser account and its `HIVORA_OWNER_USERNAME` unchanged. OAuth signs in to that account only. It never creates accounts. Members continue to use passwords.
+
+### Google
+
+1. In [Google Cloud Console](https://console.cloud.google.com/), select or create a project. Open **Google Auth Platform → Branding → Get started** if prompted. Enter Hivora, a support email and a developer contact email.
+2. Under **Audience**, choose **External** for a personal Google account. In Testing, add the owner's Google email under **Test users**. For an organization-only project, use Internal only if the owner belongs to that organization.
+3. Under **Data Access**, select the basic OpenID, email and profile scopes (`openid`, `userinfo.email`, `userinfo.profile`).
+4. Go to **Clients → Create client → Web application**. Name it Hivora. Under **Authorized redirect URIs**, add exactly the following URL, including the final slash.
+
+   `https://hivora.onrender.com/api/auth/oauth/google/callback/`
+
+5. Click **Create**. Copy the client ID and secret directly into Render. No JavaScript origin is required for this server-side flow.
+
+### GitHub
+
+1. Open [Developer settings → OAuth Apps → New OAuth App](https://github.com/settings/applications/new). Set **Application name** to Hivora and **Homepage URL** to `https://hivora.onrender.com/`.
+2. Set **Authorization callback URL** to exactly the following URL. Leave Device Flow off.
+
+   `https://hivora.onrender.com/api/auth/oauth/github/callback/`
+
+3. Click **Register application**, copy the Client ID, then click **Generate a new client secret**. Copy the secret directly into Render.
+
+### Render and verification
+
+Open **Render Dashboard → Hivora web service → Environment → Edit**. Add the three variables for each provider you want. Keep secrets out of Git, frontend variables, screenshots and chat.
+
+| Variable | Value |
+| --- | --- |
+| `GOOGLE_CLIENT_ID` | Google Web application client ID |
+| `GOOGLE_CLIENT_SECRET` | Secret for that Google client |
+| `HIVORA_OWNER_EMAIL` | Exact verified email returned by the owner's Google account |
+| `GITHUB_CLIENT_ID` | GitHub OAuth App client ID |
+| `GITHUB_CLIENT_SECRET` | Secret generated for that OAuth App |
+| `HIVORA_OWNER_GITHUB_USERNAME` | Owner's GitHub login without @, not the display name or email |
+
+Choose **Save and deploy** and wait for the deployment to go live. In a private window, open [the session endpoint](https://hivora.onrender.com/api/auth/session/). Each configured provider should be `true` under `oauth`. This checks that all three values are present. To verify the credentials, open the home page, sign in with the allowed account, check **Profile → Owner**, then sign out and repeat for the other provider.
+
+If disabled, check for missing or blank values. If sign-in fails, check the exact HTTPS callback, client pairing, test audience and owner identity. Start again in the same browser within ten minutes. Update the allowlist before relinquishing a GitHub username or email address since another person may later claim it.
+
 ## Password recovery for members
 
 Save the one-time code shown at signup in a password manager. Existing members can choose **Profile → Regenerate recovery code** while signed in. Generating a code invalidates the previous one.
