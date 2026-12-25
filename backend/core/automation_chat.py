@@ -56,8 +56,8 @@ def _provider_configured(user=None):
     return any_provider_configured(user)
 
 
-def _agents():
-    return list(Agent.objects.exclude(slug="orchestrator").order_by("sort_order", "pk"))
+def _agents(user):
+    return list(Agent.for_user(user).exclude(slug="orchestrator").order_by("sort_order", "pk"))
 
 
 def _matched_agents(text, agents):
@@ -465,7 +465,7 @@ class AutomationChat(APIView):
                 pk=automation_id,
             )
 
-        agents = _agents()
+        agents = _agents(request.user)
         mode, provider, model, note = "local-parser", None, None, ""
         if _provider_configured(request.user):
             try:
@@ -498,7 +498,7 @@ class AutomationChat(APIView):
             )
 
         serializer = AutomationSerializer(
-            automation, data=fields, partial=action == "update"
+            automation, data=fields, context={"request": request}, partial=action == "update"
         )
         if not serializer.is_valid():
             errors = serializer.errors
