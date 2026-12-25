@@ -1,6 +1,6 @@
 # Hivora
 
-Hivora is a multi-user AI workflow workspace. An Orchestrator plans a goal, specialist agents produce text in parallel waves, and a Code Reviewer checks implementation proposals. The canvas shows progress, and the owner can inspect results and record approval decisions.
+Hivora is a multi-user AI workflow workspace. An Orchestrator plans a goal, specialist agents produce text in parallel waves, and a Code Reviewer checks implementation proposals. The canvas shows progress, and each user can inspect results and record approval decisions.
 
 ## Getting started
 
@@ -27,6 +27,20 @@ curl --fail-with-body -X POST "$HIVORA_WEBHOOK_URL" \
 4. **Rotate token** invalidates the old token and keeps the URL. **Remove webhook** revokes access. Treat the token as permission to use your provider quota. Never put it in a URL, chat, or log.
 
 Session clients use GET, POST and DELETE at `/api/automations/{id}/webhook/` to inspect, issue or rotate, and revoke access. Writes require CSRF. The public trigger accepts only its own bearer credential. Invalid credentials return 404, a blocked or disabled automation returns 409, and deliveries above 10 per webhook per 60-second window return 429.
+
+### Run limits
+
+Set optional limits on a workflow or a saved automation. Manual, scheduled and webhook runs snapshot the automation limits. A fresh rerun keeps its original limits. To use the API, pass `token_limit` as a positive integer and/or `cost_limit_usd` as a positive decimal. Cost limits require a positive `usd_per_million`, your own blended USD estimate per million prompt and completion tokens. Use null to clear a limit. The default rate is zero for free-tier use.
+
+For example, 2,500 reported tokens at $2 per million cost an estimated $0.005. Reports use the saved rate even if you change it later. This is a planning estimate. Only your provider knows the actual bill. A capped run checks reported usage between calls, stops when it reaches the threshold and stops if usage cannot be determined. A request already in flight can exceed the limit before the provider reports usage. Provider settings and model selection remain unchanged.
+
+### Approval gates, trace and retry
+
+Choose specialist steps in an automation and mark those that need review. `approval_steps` contains the selected specialist slugs. A paused run releases the worker. Open it in Executions, review the instruction and approve, edit and approve, or reject. Rejecting ends the run. A gate approval resumes work inside Hivora. The separate final action proposals remain records only.
+
+Open **Run trace** for a timeline of task instructions, outputs, elapsed times, provider usage and estimated cost. The orchestrator groups planning and synthesis. Missing receipts remain unknown. A step can include more than one call.
+
+When a failed step offers retry, correct the cause first. Retry reuses the existing run, completed work, approvals and accumulated usage. A fresh rerun starts a separate run. The API accepts an empty JSON object at `POST /api/runs/{id}/tasks/{task_id}/retry/` for an eligible task. An approval may include an edited `instruction` in the POST body.
 
 ## Architecture
 
@@ -238,7 +252,7 @@ Each invocation independently makes at most **one** request, only to the selecte
 
 ### Live updates
 
-The canvas uses owner-authenticated, bounded long polling. A cursor identifies the last run snapshot; the server responds on changes or after up to eight seconds. Only two concurrent requests may wait, leaving other request threads available. Under saturation or connection failures, the client backs off and falls back to ordinary detail polling. Updates include queued/working/finished statuses and completed task outputs, not token-by-token generation. Closing the browser does not cancel a run, but Render restarts can interrupt it.
+The canvas uses session-authenticated, bounded long polling. A cursor identifies the last run snapshot; the server responds on changes or after up to eight seconds. Only two concurrent requests may wait, leaving other request threads available. Under saturation or connection failures, the client backs off and falls back to ordinary detail polling. Updates include queued/working/finished statuses and completed task outputs, not token-by-token generation. Closing the browser does not cancel a run, but Render restarts can interrupt it.
 
 ### Token accounting
 
@@ -246,7 +260,7 @@ Groq counts come from `usage.prompt_tokens` and `usage.completion_tokens`; Gemin
 
 ### Audit and exports
 
-The newest-first Audit log tracks successful owner logins, run creation and terminal status, approval decisions, and agent creation/edits through Hivora. It stores event metadata, not secrets, goals, outputs or prompt text. Normal application and ORM update/delete paths are blocked; records survive run deletion. It is not a tamper-proof external ledger, and direct database administrators can still change it. Export buttons download the selected run's goal, statuses, timestamps, task instructions/outputs, approvals and nullable token totals as JSON or Markdown; Markdown fences untrusted text. Export is read-only.
+The newest-first Audit log tracks successful logins, run creation and terminal status, approval decisions, and agent creation/edits through Hivora. It stores event metadata, not secrets, goals, outputs or prompt text. Normal application and ORM update/delete paths are blocked; records survive run deletion. It is not a tamper-proof external ledger, and direct database administrators can still change it. Export buttons download the selected run's goal, statuses, timestamps, task instructions/outputs, approvals and nullable token totals as JSON or Markdown; Markdown fences untrusted text. Export is read-only.
 
 The public health endpoint checks database connectivity and returns readiness plus booleans for key presence, without invoking AI. HTTP 503 means the database is unavailable; provider configuration does not prove a key is valid. Use the explicit smoke check for that.
 
@@ -300,7 +314,7 @@ To smoke-test the same production static URL layout locally on Linux or macOS, r
 
 ## Limits and roadmap
 
-Agents produce text from supplied context. They cannot inspect a repository, browse the web or run tests. A reviewer verdict covers the provided text. Provider-reported token counts are recorded, but monetary costs and unreported usage are not estimated. Approval decisions have no external effects. Login throttling is local to the process and resets on restart.
+Agents produce text from supplied context. They cannot inspect a repository, browse the web or run tests. A reviewer verdict covers the provided text. Provider-reported token counts are recorded, and cost estimates use the rate entered for the run. Missing usage remains unknown. Approval decisions have no external effects. Login throttling is local to the process and resets on restart.
 
 Future work includes durable workers, token-level streaming, independently tamper-evident audit storage and a permissioned tool layer with explicit approval controls.
 
