@@ -496,7 +496,7 @@ export default function App() {
             : <section className="agent-manager" aria-label="Agent catalogue">
                 <div className="agent-list">
                   <div className="agent-list-heading"><h2>Catalogue</h2></div>
-                  <p className="agent-help">These shared specialist agents run your workflows. The catalogue is managed by the workspace owner, so it is read-only for your account — pick agents when you write a goal or an automation.</p>
+                  <p className="agent-help">These built-in agents belong to your workspace. Choose them in a goal or automation.</p>
                   {catalogueAgents.map(item => <div className="agent-list-item" key={item.slug}>
                     <Icon name={item.icon} size={17} /><span><strong>{item.name}</strong><small>{item.enabled ? item.role : 'Disabled'}</small></span>
                   </div>)}
