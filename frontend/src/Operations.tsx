@@ -1,3 +1,4 @@
+import { Skeleton } from './Skeleton'
 import { useEffect, useRef, useState } from 'react'
 import { api } from './api'
 import { Icon } from './Icon'
@@ -31,12 +32,12 @@ export function Providers() {
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
   const current = useRef<AbortController | null>(null)
-  const [connections, setConnections] = useState<ProviderConnection[]>([])
+  const [connections, setConnections] = useState<ProviderConnection[] | null>(null)
   useEffect(() => () => current.current?.abort(), [])
   useEffect(() => {
-    api.providerConnections().then(setConnections).catch(() => {})
+    api.providerConnections().then(setConnections).catch(err => { setConnections([]); setError(problem(err)) })
   }, [])
-  const connectedKinds = connections.filter(c => c.has_key && c.enabled).map(c => c.kind)
+  const connectedKinds = (connections ?? []).filter(c => c.has_key && c.enabled && ['groq', 'openrouter', 'gemini'].includes(c.kind)).map(c => c.kind)
 
   async function test() {
     if (current.current) return
@@ -60,9 +61,9 @@ export function Providers() {
     <div className="ops-card">
       <h2>Test a connection</h2>
       <p>Send a short test prompt using your own saved key from the Connectors page. This uses a little of that provider’s quota.</p>
-      <p>{connectedKinds.length
+      {connections === null ? <Skeleton label="Loading providers" shape="line" /> : <p>{connectedKinds.length
         ? 'Your connected providers: ' + connectedKinds.join(', ') + '. “Auto” picks the first connected one.'
-        : 'No provider connected yet — add a free key on the Connectors page, then test it here.'}</p>
+        : 'No provider connected yet — add a free key on the Connectors page, then test it here.'}</p>}
       <div className="ops-controls">
         <label>Provider
           <select disabled={pending} value={provider} onChange={e => {
@@ -81,6 +82,7 @@ export function Providers() {
         </button>
       </div>
       {error && <p role="alert">{error}</p>}
+      {pending && <Skeleton label="Testing provider" rows={2} />}
       {result && <div className="ops-result" role={result.ok ? 'status' : 'alert'}>
         <h3><Icon name={result.ok ? 'check-circle' : 'alert-circle'} size={17} />
           {result.ok ? 'Connection verified' : 'Connection failed'}
@@ -146,7 +148,7 @@ export function Audit() {
         </summary>
         <pre>{JSON.stringify(item.details, null, 2)}</pre>
       </details>)}
-      {pending && <p role="status">Loading activity…</p>}
+      {pending && <Skeleton label="Loading activity" />}
       {more && !pending && <button type="button" onClick={() => setPage({ offset: error ? page.offset : page.offset + 50 })}>
         {error ? 'Retry' : 'Load more'}
       </button>}
