@@ -1,12 +1,14 @@
 import re
+from decimal import Decimal
 
 from django.db import IntegrityError, transaction
 from rest_framework import serializers
 
 from .agents import AGENTS
+from .budgets import estimated_cost_text
 from .llm import GEMINI_MODELS, GROQ_MODELS, _openrouter_model_allowed, clean_text
 from .permissions import is_owner
-from .models import USAGE_FIELDS, Agent, ApprovalItem, Automation, Run, Task
+from .models import BUDGET_FIELDS, USAGE_FIELDS, Agent, ApprovalItem, Automation, Run, Task
 
 
 class AgentSerializer(serializers.ModelSerializer):
@@ -121,6 +123,10 @@ class ManagedAgentSerializer(AgentSerializer):
 
 class TaskSerializer(serializers.ModelSerializer):
     agent = serializers.SerializerMethodField()
+    estimated_cost_usd = serializers.SerializerMethodField()
+
+    def get_estimated_cost_usd(self, task):
+        return estimated_cost_text(task, task.run.usd_per_million)
 
     def get_agent(self, task):
         agent = task.agent
@@ -145,10 +151,12 @@ class TaskSerializer(serializers.ModelSerializer):
             "instruction",
             "status",
             "output",
+            "retryable",
             "wave",
             "sort_order",
             "started_at",
             "finished_at",
+            "estimated_cost_usd",
             *USAGE_FIELDS,
         )
 
@@ -156,7 +164,7 @@ class TaskSerializer(serializers.ModelSerializer):
 class ApprovalSerializer(serializers.ModelSerializer):
     class Meta:
         model = ApprovalItem
-        fields = ("id", "run", "action", "status", "created_at")
+        fields = ("id", "run", "task_id", "action", "status", "created_at")
 
 
 class GoalField(serializers.CharField):
@@ -170,14 +178,59 @@ class GoalField(serializers.CharField):
         return value
 
 
-class RunInputSerializer(serializers.Serializer):
+class ApprovalEditSerializer(serializers.Serializer):
+    instruction = GoalField(max_length=2000)
+
+    def to_internal_value(self, data):
+        if not isinstance(data, dict) or set(data) != {"instruction"}:
+            raise serializers.ValidationError({"detail": "Send only the edited instruction."})
+        return super().to_internal_value(data)
+
+    def validate_instruction(self, value):
+        if value != clean_text(value) or _CREDENTIAL.search(value):
+            raise serializers.ValidationError("Remove credentials or invalid characters.")
+        return value
+
+
+class BudgetInputSerializer(serializers.Serializer):
+    token_limit = serializers.IntegerField(
+        min_value=1, max_value=2**31 - 1, required=False, allow_null=True
+    )
+    cost_limit_usd = serializers.DecimalField(
+        max_digits=12, decimal_places=6, min_value=Decimal("0.000001"),
+        required=False, allow_null=True,
+    )
+    usd_per_million = serializers.DecimalField(
+        max_digits=12, decimal_places=6, min_value=Decimal(0), required=False
+    )
+
+    def validate(self, attrs):
+        # On PATCH, evaluate the resulting pair even when only one field changed.
+        cap = attrs.get("cost_limit_usd", getattr(self.instance, "cost_limit_usd", None))
+        rate = attrs.get("usd_per_million", getattr(self.instance, "usd_per_million", 0))
+        if cap is not None and rate <= 0:
+            raise serializers.ValidationError({
+                "usd_per_million": "Enter a positive price per million tokens to use a cost limit."
+            })
+        return super().validate(attrs)
+
+
+class RunInputSerializer(BudgetInputSerializer):
     goal = GoalField(max_length=Run._meta.get_field("goal").max_length)
 
 
 class RunSummarySerializer(serializers.ModelSerializer):
+    estimated_cost_usd = serializers.SerializerMethodField()
+
+    def get_estimated_cost_usd(self, run):
+        return estimated_cost_text(run, run.usd_per_million)
+
     class Meta:
         model = Run
-        fields = ("id", "goal", "status", "created_at", "finished_at", *USAGE_FIELDS)
+        fields = (
+            "id", "goal", "status", "created_at", "finished_at", "estimated_cost_usd",
+            *USAGE_FIELDS, *BUDGET_FIELDS,
+        )
 
 
 class RunDetailSerializer(RunSummarySerializer):
@@ -192,10 +245,13 @@ class RunDetailSerializer(RunSummarySerializer):
         )
 
 
-class AutomationSerializer(serializers.ModelSerializer):
+class AutomationSerializer(BudgetInputSerializer, serializers.ModelSerializer):
     run_time = serializers.TimeField(
         format="%H:%M", input_formats=["%H:%M", "%H:%M:%S"], required=False,
         allow_null=True,
+    )
+    approval_steps = serializers.ListField(
+        child=GoalField(max_length=50), max_length=7, required=False
     )
     steps = serializers.ListField(
         child=serializers.CharField(max_length=50), max_length=7, required=False
@@ -204,17 +260,27 @@ class AutomationSerializer(serializers.ModelSerializer):
     class Meta:
         model = Automation
         fields = (
-            "id", "name", "goal", "steps", "model", "trigger", "enabled", "run_time",
-            "next_run_at", "last_run_at", "created_at", "updated_at",
+            "id", "name", "goal", "steps", "approval_steps", "model", "trigger", "enabled", "run_time",
+            "next_run_at", "last_run_at", "created_at", "updated_at", *BUDGET_FIELDS,
         )
         read_only_fields = ("id", "next_run_at", "last_run_at", "created_at", "updated_at")
 
     def to_internal_value(self, data):
         if not isinstance(data, dict) or not data:
             raise serializers.ValidationError({"detail": "Send a nonempty JSON object."})
-        if set(data) - {"name", "goal", "steps", "model", "trigger", "enabled", "run_time"}:
+        if set(data) - {"name", "goal", "steps", "approval_steps", "model", "trigger", "enabled", "run_time", *BUDGET_FIELDS}:
             raise serializers.ValidationError({"detail": "Unexpected automation field."})
         return super().to_internal_value(data)
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        steps = attrs.get("steps", getattr(self.instance, "steps", []))
+        gates = attrs.get("approval_steps", getattr(self.instance, "approval_steps", []))
+        if len(gates) != len(set(gates)) or not set(gates).issubset(steps):
+            raise serializers.ValidationError({
+                "approval_steps": "Choose each approval once, from the selected steps."
+            })
+        return attrs
 
     def validate_name(self, value):
         value = value.strip()
