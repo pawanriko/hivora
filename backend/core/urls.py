@@ -3,6 +3,7 @@ from django.urls import path
 from . import views
 from .audit import AuditList
 from .automation_chat import AutomationChat
+from .crews import CloneCrew, CrewList
 from .live_views import RunEvents, RunExport
 from .models import ApprovalItem
 from .onboarding_views import (
@@ -29,6 +30,8 @@ urlpatterns = [
     path("audit/", AuditList.as_view(), name="audit-list"),
     path("providers/smoke/", ProviderSmokeView.as_view(), name="provider-smoke"),
     path("automation-chat/", AutomationChat.as_view(), name="automation-chat"),
+    path("templates/", CrewList.as_view(), name="template-list"),
+    path("templates/<slug:slug>/clone/", CloneCrew.as_view(), name="template-clone"),
     path("automations/", views.AutomationList.as_view(), name="automation-list"),
     path("automations/<int:pk>/", views.AutomationDetail.as_view(), name="automation-detail"),
     path("automations/<int:pk>/run/", views.AutomationRun.as_view(), name="automation-run"),
