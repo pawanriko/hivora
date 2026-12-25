@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { Icon } from './Icon'
 import type { RunDetail, Task, Usage } from './types'
 import { tokenBreakdown, totalTokens } from './usage'
+import { ArtifactPreview } from './ArtifactPreview'
 import './trace.css'
 
 function cost(record: Usage) {
@@ -63,6 +64,7 @@ export function RunTrace({ run }: { run: RunDetail }) {
               <pre>{task.instruction}</pre>
               <h4>Output</h4>
               <pre>{task.output || 'No output recorded.'}</pre>
+              <ArtifactPreview task={task} runId={run.id} compact />
             </details>
           </li>)}
         </ol>

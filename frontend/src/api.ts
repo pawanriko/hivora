@@ -221,7 +221,13 @@ function isApproval(value: unknown): value is ApprovalItem {
 }
 
 function isTask(value: unknown): value is Task {
+  const artifact = value && typeof value === 'object'
+    ? (value as Record<string, unknown>).artifact : undefined
   return isRow(value) && usage(value) && isAgent(value.agent) && strings(value, 'title', 'instruction', 'output') &&
+    (artifact === undefined || artifact === null ||
+      (typeof artifact === 'object' && !Array.isArray(artifact) &&
+        (artifact as Record<string, unknown>).kind === 'html' &&
+        typeof (artifact as Record<string, unknown>).html === 'string')) &&
     (value.retryable === undefined || typeof value.retryable === 'boolean') &&
     Number.isSafeInteger(value.wave) && Number.isSafeInteger(value.sort_order) &&
     timestamp(value.started_at) && timestamp(value.finished_at) &&
@@ -438,7 +444,10 @@ export const api = {
       !Array.isArray(row.changes) || !row.changes.every(change => typeof change === 'string')) {
       throw new ApiError(200, invalidData)
     }
-    return row as unknown as AutomationChatReply
+    // A direct Kai build reply carries the started run; validate it like
+    // any run detail so the chat card can trust its status and artifact.
+    const run = row.run === undefined || row.run === null ? null : detail(row.run)
+    return { ...(row as unknown as AutomationChatReply), run }
   },
   async managedAgents(signal?: AbortSignal): Promise<ManagedAgent[]> {
     const data = await request('/agents/manage/', signal)

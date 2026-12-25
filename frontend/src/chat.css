@@ -111,3 +111,8 @@
   text-transform: uppercase; color: var(--muted);
 }
 .chat-hint { margin: 0; font-size: 13px; color: var(--accent); }
+.chat-kind[data-kind="run"] { background: var(--accent-soft); color: var(--accent); }
+.chat-run-card { display: grid; gap: 4px; }
+.chat-run-card .chat-card span[data-status="done"] { color: var(--accent); font-weight: 600; }
+.chat-run-card .chat-card span[data-status="failed"] { color: var(--danger); font-weight: 600; }
+.chat-run-note { margin: 6px 2px 0; font-size: 12px; color: var(--muted); }

@@ -6,8 +6,14 @@ export interface Agent {
   id: number; name: string; slug: string; role: string; description: string
   model: string; icon: string; color: string; enabled: boolean; sort_order: number
 }
+export interface TaskArtifact {
+  kind: 'html'
+  html: string
+}
 export interface Task extends Usage {
   retryable?: boolean
+  /** Generated artifact (Kai Builder HTML); render only sandboxed. */
+  artifact?: TaskArtifact | null
   id: number; agent: Agent; title: string; instruction: string; status: TaskStatus
   output: string; wave: number; sort_order: number; started_at: string | null; finished_at: string | null
 }
@@ -93,7 +99,12 @@ export interface AutomationChatReply {
   provider: string | null
   model: string | null
   action: 'created' | 'updated' | 'clarify'
+  /** 'run' = a direct Kai Builder build started from chat. */
+  kind?: 'answer' | 'automation' | 'run'
+  code?: string
   automation: Automation | null
+  /** Present when kind is 'run': the started workflow run. */
+  run?: RunDetail | null
   changes: string[]
 }
 

@@ -2,16 +2,15 @@ import { Skeleton } from './Skeleton'
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { api } from './api'
 import { Icon } from './Icon'
-import type { Automation, AutomationChatReply, CrewTemplate } from './types'
+import type { Automation, AutomationChatReply, CrewTemplate, RunDetail } from './types'
+import { ArtifactPreview, artifactTasks } from './ArtifactPreview'
 import './chat.css'
 
 // The chat endpoint also returns `kind`: "answer" for a question/small task
-// answered in chat, "automation" for create/edit/clarify. Older replies
-// without it are automation replies.
-type ChatReply = AutomationChatReply & {
-  kind?: 'answer' | 'automation'
-  code?: string
-}
+// answered in chat, "automation" for create/edit/clarify, "run" for a direct
+// Kai Builder build (the started run rides in `run`). Older replies without
+// it are automation replies.
+type ChatReply = AutomationChatReply
 
 interface Message {
   id: number
@@ -39,6 +38,7 @@ const askSuggestions: Suggestion[] = [
 ]
 const doNowSuggestions: Suggestion[] = [
   { label: 'Give me 5 ideas for a final-year project' },
+  { label: 'Ek website banao mere cafe ke liye' },
   { label: 'Summarize this text…', fill: 'Summarize this: ' },
 ]
 const automateSuggestions: Suggestion[] = [
@@ -85,7 +85,52 @@ const welcome = 'Describe a task and I can set it up as an automation that runs 
 const newChatText = 'What should your new automation do? Or ask me a question '
   + '— try “Explain recursion in simple words”.'
 
-export function AutomationChat({ onOpenAutomations }: { onOpenAutomations: () => void }) {
+/** Card for a direct Kai Builder run started from chat: live status,
+ *  sandboxed preview once the HTML artifact lands, and a link into the
+ *  workflow view. Polls the run until it finishes. */
+function RunCard({ initial, onOpenRun }: {
+  initial: RunDetail
+  onOpenRun: (id: number) => void
+}) {
+  const [run, setRun] = useState(initial)
+  const finished = run.status === 'done' || run.status === 'failed'
+  useEffect(() => {
+    if (finished) return
+    let live = true
+    const timer = setInterval(() => {
+      api.run(initial.id).then(next => { if (live) setRun(next) }).catch(() => {})
+    }, 3000)
+    return () => { live = false; clearInterval(timer) }
+  }, [finished, initial.id])
+  const previews = artifactTasks(run.tasks)
+  return <div className="chat-run-card">
+    <div className="chat-card">
+      <div>
+        <strong>Kai Builder run #{run.id}</strong>
+        <span data-status={run.status}>
+          {finished ? run.status : run.status + '…'} · powered by Kai AI
+        </span>
+        <small>{run.goal}</small>
+      </div>
+      <button type="button" onClick={() => onOpenRun(run.id)}>
+        <Icon name="workflow" size={14} /> Open run
+      </button>
+    </div>
+    {!finished && <p className="chat-run-note">
+      Building your website — the preview appears here when it is ready.
+    </p>}
+    {run.status === 'failed' && <p className="chat-run-note">
+      This build did not finish. Open the run for the reason and retry options.
+    </p>}
+    {previews.map(task =>
+      <ArtifactPreview key={task.id} task={task} runId={run.id} compact />)}
+  </div>
+}
+
+export function AutomationChat({ onOpenAutomations, onOpenRun }: {
+  onOpenAutomations: () => void
+  onOpenRun: (id: number) => void
+}) {
   const [messages, setMessages] = useState<Message[]>([{
     id: nextId++, role: 'assistant', text: welcome,
   }])
@@ -134,9 +179,13 @@ export function AutomationChat({ onOpenAutomations }: { onOpenAutomations: () =>
     if (!message || busy) return
     const targetId = forceNew ? null : contextId
     setBusy(true)
-    setBusyLabel(looksLikeAnswer(message, targetId !== null)
-      ? 'Thinking of an answer'
-      : targetId !== null ? 'Updating your automation' : 'Setting up your automation')
+    setBusyLabel(/\b(website|web ?site|landing page|web ?app|portfolio site)\b/i.test(message)
+        && /\b(banao|build|create|make|design)\b/i.test(message)
+        && !/\b(daily|weekly|hourly|roz|har din|automation)\b/i.test(message)
+      ? 'Starting Kai Builder'
+      : looksLikeAnswer(message, targetId !== null)
+        ? 'Thinking of an answer'
+        : targetId !== null ? 'Updating your automation' : 'Setting up your automation')
     setDraft('')
     setMessages(current => [...current, { id: nextId++, role: 'user', text: message }])
     // Same message retried (e.g. after a timeout) reuses its key, so the
@@ -243,6 +292,7 @@ export function AutomationChat({ onOpenAutomations }: { onOpenAutomations: () =>
   }
 
   function kindLabel(reply: ChatReply): string {
+    if (reply.kind === 'run') return 'Kai Builder build'
     if (reply.kind === 'answer') return 'Answer'
     if (reply.action === 'created') return 'Automation created'
     if (reply.action === 'updated') return 'Automation updated'
@@ -293,7 +343,7 @@ export function AutomationChat({ onOpenAutomations }: { onOpenAutomations: () =>
           <div className="chat-bubble" data-error={message.error || undefined}>
             <p>{message.text}</p>
             {message.reply && <div className="chat-meta">
-              <span className="chat-kind" data-kind={isAnswer ? 'answer' : 'automation'}>
+              <span className="chat-kind" data-kind={message.reply.kind ?? (isAnswer ? 'answer' : 'automation')}>
                 {kindLabel(message.reply)}
               </span>
               <span className="chat-mode" data-mode={message.reply.mode}>
@@ -320,6 +370,9 @@ export function AutomationChat({ onOpenAutomations }: { onOpenAutomations: () =>
                   <Icon name="zap" size={13} /> Make it a daily automation
                 </button>}
               </div>
+            )}
+            {message.reply?.run && (
+              <RunCard initial={message.reply.run} onOpenRun={onOpenRun} />
             )}
             {card && (
               <div className="chat-card">

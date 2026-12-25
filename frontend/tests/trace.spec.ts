@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { agents, mockBackend } from './backend'
+import { agents, mockBackend, openAdvanced } from './backend'
 
 test('mobile trace displays task instructions, output, elapsed time and estimated usage', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 })
@@ -14,7 +14,8 @@ test('mobile trace displays task instructions, output, elapsed time and estimate
       status: 'done', started_at, finished_at, output: 'A'.repeat(500), ...usage }],
   } }))
   await page.goto('/')
-  for (const name of ['Executions', 'Open run 17', 'Run trace']) {
+  await openAdvanced(page, 'Executions')
+  for (const name of ['Open run 17', 'Run trace']) {
     await page.getByRole('button', { name, exact: true }).click()
   }
   const dialog = page.getByRole('dialog', { name: /Trace and usage/ })

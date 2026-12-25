@@ -1,4 +1,5 @@
 import { RunTrace } from './RunTrace'
+import { ArtifactPreview, artifactTasks } from './ArtifactPreview'
 import { StepActions, type StepActionsProps } from './StepActions'
 import { Skeleton } from './Skeleton'
 import { useEffect, useRef, useState } from 'react'
@@ -298,6 +299,8 @@ function RunSummary({ run, step, busy, onDecide, onRetry, onOpenConnectors, onRe
           <p>External action requests are recorded only. Approval does not perform the action.</p>}
       </div>
     </div>}
+    {run && step === null && artifactTasks(run.tasks).map(task =>
+      <ArtifactPreview key={task.id} task={task} runId={run.id} />)}
     {run && step === null && <RunTrace run={run} />}
     {notice && <div className="notice" role="status">{notice}</div>}
   </section>
@@ -547,7 +550,7 @@ export default function App() {
           <RunSummary key={run?.id ?? 'empty'} run={run} step={step} busy={workflow.busy} onDecide={workflow.decide} onRetry={workflow.retryStep}
             onOpenConnectors={() => changeView('connectors')} onRerun={id => void rerun(id)} />
 
-        </> : view === 'chat' ? <AutomationChat onOpenAutomations={() => changeView('automations')} />
+        </> : view === 'chat' ? <AutomationChat onOpenAutomations={() => changeView('automations')} onOpenRun={id => void openRun(id)} />
           : view === 'templates' ? <Templates onOpenAutomations={() => changeView('automations')} onOpenConnectors={() => changeView('connectors')} />
           : view === 'automations' ? <Automations agents={catalogueAgents}
               showCrews={showCrews} onCloseCrews={() => setShowCrews(false)} onRun={id => void openRun(id)}
