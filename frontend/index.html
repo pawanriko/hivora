@@ -15,12 +15,22 @@
     <meta property="og:image" content="https://hivora.onrender.com/static/app/hivora-preview.png" />
     <meta property="og:image:alt" content="Hivora workflow showing AI agents turning a brief into study notes" />
     <meta name="twitter:card" content="summary_large_image" />
+    <style>
+      .boot-bars { display: grid; gap: 12px; max-width: 32rem }
+      .boot-bars span { height: 18px; border-radius: 6px; background: currentColor; opacity: .15 }
+      .boot-bars span:last-child { width: 68% }
+      @media (prefers-reduced-motion: no-preference) {
+        .boot-bars { animation: boot-pulse 1s ease-in-out 4 alternate }
+        @keyframes boot-pulse { to { opacity: .45 } }
+      }
+    </style>
   </head>
   <body>
     <div id="root">
       <main style="padding: 12vh 8vw; font: 16px/1.6 system-ui, sans-serif">
         <h1>Hivora</h1>
         <p>Build and schedule workflows with a team of AI agents.</p>
+        <div class="boot-bars" aria-hidden="true"><span></span><span></span></div>
         <p role="status">Loading Hivora… If this takes too long, <a href="/">reload this page</a>.</p>
         <noscript>Hivora needs JavaScript. Enable it in your browser and reload this page to continue.</noscript>
       </main>
