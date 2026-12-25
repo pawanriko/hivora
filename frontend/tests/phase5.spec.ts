@@ -230,7 +230,7 @@ test('audit pagination uses newest-first API slices, expands details and refresh
   expect(offsets.slice(-2)).toEqual([50, 0])
 })
 
-test('exports download the authorised server JSON and Markdown including task and token data', async ({ page }) => {
+test('exports download the authorized server JSON and Markdown including task and token data', async ({ page }) => {
   await mockBackend(page)
   const snapshot = { ...done, approvals: [{ id: 4, run: 17, action: 'Review only', status: 'approved', created_at: timestamp }] }
   const formats: string[] = []

@@ -3,10 +3,18 @@ import { mockBackend } from './backend'
 
 test('splash shows Hivora welcome before the workspace', async ({ page }) => {
   await mockBackend(page)
+  let release!: () => void
+  const waiting = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/auth/session/', async route => {
+    await waiting
+    await route.fallback()
+  })
   await page.goto('/')
   await expect(page.getByRole('heading', { name: 'Hivora' })).toBeVisible()
   await expect(page.getByText('Welcome — your agents, one workspace.')).toBeVisible()
-  await expect(page.locator('[data-node="orchestrator"]')).toBeVisible({ timeout: 8000 })
+  release()
+  await expect(page.locator('[data-node="orchestrator"]')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Sign in' })).toHaveCount(0)
 })
 
 test('new user gets onboarding wizard, then tour, and can skip', async ({ page }) => {

@@ -140,7 +140,7 @@ test('a queued response is polled to completion without another POST', async ({ 
   expect(attempts).toBe(1)
 })
 
-test('agent catalogue recovers after an unavailable backend', async ({ page }) => {
+test('agent catalog recovers after an unavailable backend', async ({ page }) => {
   const posts = await mockBackend(page)
   await page.route('**/api/agents/', route => route.abort('failed'))
   await page.goto('/')

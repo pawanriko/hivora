@@ -113,3 +113,37 @@ test('daily automation form sends run_time', async ({ page }) => {
   await expect(page.getByText('Automation created.')).toBeVisible()
   expect(payload).toMatchObject({ trigger: 'daily', run_time: '09:00' })
 })
+
+test('mobile chat explains edits in English and clears the automation before a new request', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 })
+  await mockBackend(page)
+  await page.route('**/api/automations/', route => route.fulfill({ json: [automation] }))
+  const messages: unknown[] = []
+  await page.route('**/api/automation-chat/', route => {
+    messages.push(route.request().postDataJSON())
+    return route.fulfill({ json: {
+      reply: 'Which topic should I use?', mode: 'local-parser', provider: null,
+      model: null, action: 'clarify', automation: null, changes: [],
+    } })
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Chat', exact: true }).click()
+  const chat = page.getByRole('region', { name: 'Automation chat' })
+  await expect(chat).toContainText('Describe a task')
+  const editing = chat.getByLabel('Automation to edit')
+  await editing.selectOption('9')
+  await expect(chat).toContainText('What would you like to change')
+  const reset = chat.getByRole('button', { name: 'New chat' })
+  await expect.poll(() => reset.evaluate(button => button.clientHeight)).toBeGreaterThanOrEqual(42)
+  await reset.click()
+  await expect(editing).toHaveValue('')
+  await expect(chat).toContainText('What should your new automation do?')
+  const suggestion = chat.getByRole('button', { name: /Create weekly database study notes/ })
+  await suggestion.click()
+  await expect(chat).toContainText('Which topic should I use?')
+  await expect(chat.getByText('Local parser', { exact: true })).toBeVisible()
+  expect(messages).toEqual([{
+    message: await suggestion.innerText(), idempotency_key: expect.any(String),
+  }])
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)
+})

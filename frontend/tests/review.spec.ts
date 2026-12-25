@@ -13,7 +13,7 @@ test('unknown icon names cannot crash the workspace', async ({ page }) => {
   expect(errors).toEqual([])
 })
 
-test('historical agents remain visible when disabled in the catalogue', async ({ page }) => {
+test('historical agents remain visible when disabled in the catalog', async ({ page }) => {
   await mockBackend(page)
   await page.route('**/api/agents/', route => route.fulfill({
     json: agents.filter(agent => agent.slug !== 'code-reviewer'),
@@ -26,7 +26,7 @@ test('historical agents remain visible when disabled in the catalogue', async ({
   await expect(page.getByRole('complementary', { name: 'Node inspector' })).toContainText('Brief for Code Reviewer')
 })
 
-test('empty catalogue explains seeding and offers retry', async ({ page }) => {
+test('empty catalog explains seeding and offers retry', async ({ page }) => {
   await mockBackend(page)
   await page.route('**/api/agents/', route => route.fulfill({ json: [] }))
   await page.goto('/')
