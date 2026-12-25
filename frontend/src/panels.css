@@ -60,7 +60,7 @@
   font-size: 12px;
   font-weight: 600;
 }
-.hp-goal label span, .hp-agents h3 span { font-weight: 450; font-size: 11px; color: var(--muted); }
+.hp-goal label span, .hp-agents h3 span { font-weight: 450; font-size: 12px; color: var(--muted); }
 .hp-goal textarea {
   display: block;
   width: 100%;
@@ -77,10 +77,10 @@
 }
 .hp-goal textarea::placeholder { color: var(--muted); }
 .hp-goal textarea:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
-.hp-goal textarea[aria-invalid=true] { border-color: #ee655d; }
+.hp-goal textarea[aria-invalid=true] { border-color: var(--danger); }
 .hp-presets { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
 .hp-presets button {
-  font-size: 11px;
+  font-size: 12px;
   border: 1px solid var(--border);
   padding: 3px 7px;
   white-space: nowrap;
@@ -99,7 +99,7 @@
 .hp-dot { margin-left: auto; }
 .hp-status { display: inline-flex; align-items: center; gap: 6px; text-transform: capitalize; font-size: 12px; }
 .hp-dot[data-status=done], .hp-status[data-status=done] > span { background: #26b987; border-color: #26b987; }
-.hp-dot[data-status=failed], .hp-status[data-status=failed] > span { background: #ee655d; border-color: #ee655d; }
+.hp-dot[data-status=failed], .hp-status[data-status=failed] > span { background: var(--danger); border-color: var(--danger); }
 .hp-dot[data-status=not-selected], .hp-status[data-status=not-selected] > span {
   background: var(--border); border-color: var(--border);
 }
@@ -135,7 +135,7 @@
   gap: 5px;
 }
 .hp-tabs button[aria-pressed=true] { border-color: var(--accent); color: var(--text); font-weight: 550; }
-.hp-tabs button span { padding: 2px 4px; border-radius: 4px; background: var(--surface-2); color: var(--muted); font: 10px monospace; }
+.hp-tabs button span { padding: 2px 4px; border-radius: 4px; background: var(--surface-2); color: var(--muted); font: 12px monospace; }
 .hp-description, .hp-assignment p { color: var(--muted); line-height: 1.65; margin: 16px 18px; }
 .hp-fields {
   margin: 16px 18px;
@@ -157,7 +157,7 @@
   margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font: 12px/1.65 ui-monospace, monospace;
+  font: 13px/1.65 ui-monospace, monospace;
   padding: 12px;
   background: var(--bg);
   border: 1px solid var(--border);
@@ -169,7 +169,7 @@
 .hp-history h2 { font-size: 18px; }
 .hp-history header button { padding: 7px 10px; border: 1px solid var(--border); }
 .hp-history p { color: var(--muted); margin: 24px 0; }
-.hp-history p[role=alert] { color: var(--text); }
+.hp-history p[role=alert] { color: var(--danger); }
 .hp-runs { border: 1px solid var(--border); border-radius: 9px; overflow: hidden; margin-top: 18px; }
 .hp-history .hp-run {
   width: 100%;
@@ -202,8 +202,11 @@
   .hp-sidebar[data-collapsed=true] .hp-agents { display: none; }
   .hp-sidebar .hp-goal { padding-block: 12px; }
   .hp-goal textarea { font-size: 16px; height: 76px; }
-  .hp-presets button { min-height: 31px; font-size: 12px; }
-  .hp-agents > div { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hp-agents > div {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    max-height: 194px;
+    overflow-y: auto;
+  }
   .hp-agents button { gap: 6px; padding-inline: 6px; font-size: 12px; }
   .hp-output pre { max-height: 50dvh; overflow: auto; }
 }
@@ -228,17 +231,11 @@
 }
 .hp-filters input::placeholder, .agent-form textarea::placeholder { color: var(--muted); }
 .hp-run-entry + .hp-run-entry { border-top: 1px solid var(--border); }
-.hp-history .hp-run { grid-template-columns: 55px minmax(0, 1fr) 78px 165px 16px; }
 .hp-run-actions { display: flex; justify-content: flex-end; gap: 7px; padding: 0 14px 12px; flex-wrap: wrap; }
 .hp-run-actions button { padding: 5px 8px; border: 1px solid var(--border); font-size: 12px; }
 .hp-run-actions .hp-danger, .agent-error { color: var(--danger); }
-.hp-skeleton { display: grid; gap: 8px; padding: 16px 0; }
-.hp-skeleton i { height: 34px; border-radius: 6px; background: var(--surface-2); animation: pulse-surface 1.3s ease-in-out infinite alternate; }
-.hp-skeleton i:nth-child(2) { width: 82%; }
-.hp-skeleton i:nth-child(3) { width: 65%; }
-@keyframes pulse-surface { to { opacity: .5; } }
 
-/* Agent catalogue */
+/* Agent catalog */
 .agent-manager {
   flex: 1; min-height: 0; overflow: auto; display: grid;
   grid-template-columns: minmax(180px, 240px) minmax(0, 1fr);
@@ -258,7 +255,7 @@
 .agent-list-item:hover, .agent-list-item[aria-pressed=true] { background: var(--accent-soft); color: var(--text); }
 .agent-list-item > span { display: grid; min-width: 0; }
 .agent-list-item strong { font-size: 13px; font-weight: 560; overflow-wrap: anywhere; }
-.agent-list-item small { font-size: 11px; color: var(--muted); }
+.agent-list-item small { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .agent-list > p, .agent-empty { color: var(--muted); font-size: 13px; }
 .agent-editor { min-width: 0; padding: clamp(16px, 3vw, 36px); }
 .agent-form { max-width: 780px; margin: 0 auto; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); padding: clamp(16px, 2.5vw, 28px); }
@@ -281,14 +278,14 @@
 @media (max-width: 760px) {
   .agent-manager { display: flex; flex-direction: column; overflow: visible; }
   .agent-list { border-right: 0; border-bottom: 1px solid var(--border); }
+  .agent-manager:has(.agent-editor) .agent-list { max-height: 280px; overflow-y: auto; }
   .agent-list-item { padding: 7px 9px; }
   .agent-editor { padding: 12px; }
   .agent-form-grid { grid-template-columns: minmax(0, 1fr); }
   .agent-full { grid-column: auto; }
   .hp-history .hp-run { grid-template-columns: 1fr auto; }
 }
-@media (prefers-reduced-motion: reduce) { .hp-skeleton i { animation: none; } }
 .agent-form-fields { min-width: 0; margin: 0; padding: 0; border: 0; }
 
 .agent-help { color: var(--muted); font-size: 13px; line-height: 1.6; margin: 6px 0 14px; max-width: 720px; }
-.field-hint { color: var(--muted); font-size: 11.5px; font-weight: 450; line-height: 1.45; }
+.field-hint { color: var(--muted); font-size: 13px; font-weight: 450; line-height: 1.45; }
