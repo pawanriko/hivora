@@ -1,5 +1,7 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { Skeleton } from './Skeleton'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api } from './api'
+import { CrewGallery } from './CrewGallery'
 import { Icon } from './Icon'
 import type { Agent, Automation, AutomationInput } from './types'
 import './automations.css'
@@ -27,7 +29,9 @@ function when(value: string | null) {
   return value ? new Date(value).toLocaleString() : '—'
 }
 
-export function Automations({ agents, onRun }: {
+export function Automations({ agents, onRun, showCrews, onCloseCrews }: {
+  showCrews: boolean
+  onCloseCrews: () => void
   agents: Agent[]
   onRun: (runId: number) => void
 }) {
@@ -43,9 +47,15 @@ export function Automations({ agents, onRun }: {
   const [notice, setNotice] = useState('')
   const specialists = agents.filter(agent => agent.slug !== 'orchestrator')
 
+  const reloadId = useRef(0)
   async function reload() {
-    try { setItems(await api.automations()) }
-    catch (err) { setError(err instanceof Error ? err.message : 'Could not load automations.') }
+    const id = ++reloadId.current
+    try {
+      const rows = await api.automations()
+      if (id === reloadId.current) setItems(rows)
+    } catch (err) {
+      if (id === reloadId.current) setError(err instanceof Error ? err.message : 'Could not load automations.')
+    }
   }
   useEffect(() => { void reload() }, [])
 
@@ -87,6 +97,15 @@ export function Automations({ agents, onRun }: {
     setError(''); setNotice('')
   }
 
+  function cloned(item: Automation) {
+    onCloseCrews()
+    // Keep any draft intact and show the new copy at the top of the saved list.
+    if (form === blank && !pending) edit(item)
+    setNotice(`“${item.name}” is in your automations. Edit the goal or choose Run now.`)
+    if (items === null) void reload()
+    setItems(current => [item, ...(current ?? []).filter(other => other.id !== item.id)])
+  }
+
   async function remove(item: Automation) {
     if (deletingId !== null) return
     setDeletingId(item.id); setError(''); setNotice('')
@@ -114,6 +133,7 @@ export function Automations({ agents, onRun }: {
   }
 
   return <section className="auto-view" aria-label="Automations">
+    {showCrews && <CrewGallery agents={agents} onClone={cloned} onClose={onCloseCrews} />}
     <form className="auto-card auto-form" onSubmit={submit}>
       <h2>{editing === null ? 'Create automation' : 'Edit automation'}</h2>
       <label>Name
@@ -176,8 +196,8 @@ export function Automations({ agents, onRun }: {
     </form>
 
     <div className="auto-list">
-      {items === null && <div className="auto-card"><p role="status">Loading automations…</p></div>}
-      {items !== null && items.length === 0 && <div className="auto-card"><p>No automations yet. Create your first one.</p></div>}
+      {items === null && !error && <Skeleton label="Loading automations" shape="card" />}
+      {items !== null && items.length === 0 && <div className="auto-card"><p>Start with a crew template above or create your own automation.</p></div>}
       {(items ?? []).map(item => <article className="auto-card" key={item.id}>
         <header>
           <h3>{item.name}</h3>
@@ -200,11 +220,11 @@ export function Automations({ agents, onRun }: {
           <button type="button" disabled={saving} onClick={() => edit(item)}>Edit</button>
           {confirmDeleteId === item.id ? <>
             <span>Delete “{item.name}”? Past runs stay.</span>
-            <button type="button" disabled={deletingId !== null} onClick={() => void remove(item)}>
+            <button type="button" className="auto-delete" disabled={deletingId !== null} onClick={() => void remove(item)}>
               {deletingId === item.id ? 'Deleting…' : 'Confirm delete'}
             </button>
             <button type="button" disabled={deletingId !== null} onClick={() => setConfirmDeleteId(null)}>Cancel</button>
-          </> : <button type="button" disabled={deletingId !== null}
+          </> : <button type="button" className="auto-delete" disabled={deletingId !== null}
             onClick={() => { setConfirmDeleteId(item.id); setError('') }}>Delete</button>}
         </div>
       </article>)}

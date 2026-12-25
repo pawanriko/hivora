@@ -290,6 +290,7 @@ export default function App() {
   const [selected, setSelected] = useState('orchestrator')
   const [step, setStep] = useState<number | null>(null)
   const [profile, setProfile] = useState<UserProfile | null>(null)
+  const [showCrews, setShowCrews] = useState(false)
   const [showWizard, setShowWizard] = useState(false)
   const [showTour, setShowTour] = useState(false)
   const tourReturnView = useRef<WorkspaceView | null>(null)
@@ -467,6 +468,10 @@ export default function App() {
               <p>{view === 'workflow' ? `${agents.length + 2} nodes · ${agents.length} agents` : views[view].description}</p>
             </div>
           </div>
+          {(view === 'automations' || (view === 'workflow' && !run)) && <button type="button" className="crew-launch"
+            aria-haspopup="dialog" onClick={() => { changeView('automations'); setShowCrews(true) }}>
+            <Icon name="layout-grid" size={16} /> Crew templates
+          </button>}
           <div className="connection" title={seeded ? 'Agent catalog loaded from Django' : 'Connect and seed the Django API'}>
             <i data-connected={seeded} /><span>{workflow.loading ? 'Connecting' : seeded ? 'API connected' : connected ? 'Agents not seeded' : 'API unavailable'}</span>
           </div>
@@ -494,7 +499,8 @@ export default function App() {
           <RunSummary key={run?.id ?? 'empty'} run={run} step={step} busy={workflow.busy} onDecide={workflow.decide} />
 
         </> : view === 'chat' ? <AutomationChat onOpenAutomations={() => changeView('automations')} />
-          : view === 'automations' ? <Automations agents={catalogueAgents} onRun={id => void openRun(id)} />
+          : view === 'automations' ? <Automations agents={catalogueAgents}
+              showCrews={showCrews} onCloseCrews={() => setShowCrews(false)} onRun={id => void openRun(id)} />
           : view === 'agents' ? (isOwner
             ? <AgentManager agents={workflow.managedAgents} loading={workflow.agentsLoading}
               error={workflow.agentError} busy={workflow.busy} onRefresh={() => void workflow.reloadManagedAgents()} onSave={saveAgent} />
