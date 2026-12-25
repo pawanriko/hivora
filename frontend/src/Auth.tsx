@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, type FormEvent,
 import { api, ApiError, sessionExpired } from './api'
 import { BrandMark } from './Icon'
 import { Splash } from './Setup'
+import { Landing } from './Landing'
 import './Auth.css'
 
 interface Account {
@@ -21,7 +22,22 @@ export function useAuth() {
 }
 
 function describe(error: unknown) {
-  return error instanceof ApiError ? error.message : 'Could not verify your session. Try again.'
+  if (!(error instanceof ApiError)) return 'Could not verify your session. Try again.'
+  if (error.status >= 500) return 'The Hivora server is having trouble. Please try again in a moment.'
+  if (error.status === 401) {
+    return 'Invalid username or password. Check the spelling or reset your password. New here? Create an account below.'
+  }
+  return error.message
+}
+
+type AuthMode = 'home' | 'signin' | 'signup' | 'recover'
+
+function currentMode(): AuthMode {
+  if (oauthErrorMessage()) return 'signin'
+  const path = location.pathname.replace(/\/$/, '')
+  if (path === '/signup') return 'signup'
+  if (path === '/recover') return 'recover'
+  return path === '/signin' ? 'signin' : 'home'
 }
 
 type CheckReason = 'initial' | 'expired' | 'logout'
@@ -29,7 +45,7 @@ type CheckReason = 'initial' | 'expired' | 'logout'
 type Gate =
   | { state: 'checking' }
   | { state: 'error'; message: string }
-  | { state: 'login'; message?: string; oauth?: { google: boolean; github: boolean } }
+  | { state: 'login'; message?: string; success?: boolean; oauth?: { google: boolean; github: boolean } }
   | { state: 'signed-in'; username: string; isOwner: boolean }
 
 function oauthErrorMessage(): string | undefined {
@@ -57,6 +73,31 @@ function GitHubMark() {
   </svg>
 }
 
+function PasswordField({ label, confirm = false, creating, pending }: {
+  label: string; confirm?: boolean; creating: boolean; pending: boolean
+}) {
+  const [visible, setVisible] = useState(false)
+  const name = confirm ? 'confirm' : 'password'
+  return <div className="password-field">
+    <label htmlFor={name}>{label}</label>
+    <div>
+      <input id={name} name={name} type={visible ? 'text' : 'password'} required disabled={pending}
+        autoComplete={creating ? 'new-password' : 'current-password'}
+        minLength={creating && !confirm ? 8 : undefined} />
+      <button type="button" className="password-toggle" disabled={pending}
+        aria-label={`${visible ? 'Hide' : 'Show'} ${label.toLowerCase()}`}
+        onClick={() => setVisible(!visible)}>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/>
+          <circle cx="12" cy="12" r="3"/>
+          {visible && <path d="M3 3L21 21"/>}
+        </svg>
+      </button>
+    </div>
+  </div>
+}
+
 function SaveCode({ code, done }: { code: string; done: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => { dialog.current?.showModal() }, [])
@@ -73,22 +114,34 @@ function SaveCode({ code, done }: { code: string; done: () => void }) {
 export function AuthGate({ children }: { children: ReactNode }) {
   const [gate, setGate] = useState<Gate>({ state: 'checking' })
   const [pending, setPending] = useState(false)
-  const [mode, setMode] = useState<'signin' | 'signup' | 'recover'>('signin')
+  const [mode, setMode] = useState<AuthMode>(currentMode)
   const [code, setCode] = useState('')
   const recovering = mode === 'recover'
   const [logoutError, setLogoutError] = useState('')
   const [check, setCheck] = useState<{ reason: CheckReason }>({ reason: 'initial' })
-  // Splash only on first load of this browser session, not every reload.
-  const [splash, setSplash] = useState(() => {
-    try { return !sessionStorage.getItem('hivora.splash.seen') } catch { return true }
-  })
+  function navigate(next: AuthMode, replace = false) {
+    const path = next === 'home' ? '/' : '/' + next
+    window.history[replace ? 'replaceState' : 'pushState'](null, '', path)
+    window.scrollTo(0, 0)
+    setMode(next)
+    setGate(value => value.state === 'login' ? { state: 'login', oauth: value.oauth } : value)
+  }
+
   useEffect(() => {
-    if (!splash) return
-    try { sessionStorage.setItem('hivora.splash.seen', '1') } catch { /* optional */ }
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    const timer = setTimeout(() => setSplash(false), reduced ? 500 : 1900)
-    return () => clearTimeout(timer)
-  }, [splash])
+    if (gate.state !== 'login') return
+    function syncPath() {
+      setMode(currentMode())
+      setGate(value => value.state === 'login' ? { state: 'login', oauth: value.oauth } : value)
+    }
+    window.addEventListener('popstate', syncPath)
+    return () => window.removeEventListener('popstate', syncPath)
+  }, [gate.state])
+
+  useEffect(() => {
+    if (gate.state === 'signed-in' && currentMode() !== 'home') {
+      window.history.replaceState(null, '', '/')
+    }
+  }, [gate.state])
 
   function recheck(reason: CheckReason) {
     setCode('')
@@ -107,6 +160,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
       // A refused request must never automatically replay a write or loop
       // through the protected endpoints on a stale session.
       if (check.reason === 'expired') {
+        navigate('signin', true)
         setGate({ state: 'login', message: 'Please sign in again.', oauth: session.oauth })
       } else if (session.authenticated) {
         if (check.reason === 'logout') {
@@ -114,6 +168,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
         }
         setGate({ state: 'signed-in', username: session.username, isOwner: session.is_owner })
       } else {
+        if (check.reason === 'logout') navigate('signin', true)
         setGate({ state: 'login', message: oauthErrorMessage(), oauth: session.oauth })
       }
     }).catch(error => {
@@ -141,8 +196,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
       }
       if (recovering) {
         setCode(await api.recover(username, String(form.get('code')).trim(), password, String(form.get('confirm'))))
-        setMode('signin')
-        setGate({ state: 'login', message: 'Password updated. Sign in with your new password.', oauth: gate.state === 'login' ? gate.oauth : undefined })
+        navigate('signin', true)
+        setGate({ state: 'login', success: true, message: 'Password updated. Sign in with your new password.', oauth: gate.state === 'login' ? gate.oauth : undefined })
         return
       }
       const session = mode === 'signup'
@@ -178,6 +233,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     setLogoutError('')
     try {
       const session = await api.logout()
+      navigate('signin', true)
       setGate({ state: 'login', oauth: session.oauth })
     } catch {
       // The server may have ended the session even if the response was lost.
@@ -188,7 +244,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
     }
   }
 
-  if (splash) return <Splash />
+  if (gate.state === 'checking' && check.reason === 'initial') return <Splash />
+  if (gate.state === 'login' && mode === 'home' && !code) return <Landing onAuth={navigate} />
   const notice = code && <SaveCode code={code} done={() => setCode('')} />
   if (gate.state === 'signed-in') {
     return <AuthContext.Provider value={{ username: gate.username, isOwner: gate.isOwner, loggingOut: pending, logout, regenerate }}>
@@ -203,7 +260,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   return <main className="auth-page">
     {notice}
-    <section className="auth-card" aria-label="Hivora sign in">
+    <section className="auth-card" aria-label="Hivora account">
+      {gate.state === 'login' && <button type="button" className="auth-home"
+        disabled={pending} onClick={() => navigate('home')}>← Back to home</button>}
       <div className="auth-brand"><BrandMark /> Hivora</div>
       {gate.state === 'checking' && <p role="status">Checking your session…</p>}
       {gate.state === 'error' && <>
@@ -238,23 +297,20 @@ export function AuthGate({ children }: { children: ReactNode }) {
               minLength={mode === 'signup' ? 3 : undefined}
               maxLength={mode === 'signup' ? 30 : undefined}
               pattern={mode === 'signup' ? '[A-Za-z0-9][A-Za-z0-9._\\-]{2,29}' : undefined}
-              title={mode === 'signup' ? '3–30 characters: letters, numbers, dot, dash or underscore, starting with a letter or number.' : undefined} />
+              title={mode === 'signup' ? 'Use 3–30 letters, numbers, dots, dashes or underscores. Start with a letter or number.' : undefined} />
           </label>
           {recovering && <label>Recovery code
             <input name="code" autoComplete="off" spellCheck={false} required disabled={pending} />
           </label>}
-          <label>{recovering ? 'New password' : 'Password'}
-            <input name="password" type="password" required disabled={pending}
-              autoComplete={mode !== 'signin' ? 'new-password' : 'current-password'}
-              minLength={mode !== 'signin' ? 8 : undefined} />
-          </label>
+          <PasswordField label={recovering ? 'New password' : 'Password'} creating={mode !== 'signin'} pending={pending} />
           {mode !== 'signin' && <>
-            <label>Confirm password
-              <input name="confirm" type="password" autoComplete="new-password" required disabled={pending} />
-            </label>
-            <p className="oauth-note">Username: 3–30 letters, numbers, dot, dash or underscore. Password: at least 8 characters, not a common or all-number password.</p>
+            <PasswordField label="Confirm password" confirm creating pending={pending} />
+            <p className="oauth-note">
+              {!recovering && 'Choose a username with 3–30 letters, numbers, dots, dashes or underscores. '}
+              Use at least 8 characters and avoid common or all-number passwords.
+            </p>
           </>}
-          {gate.message && <p role="alert">{gate.message}</p>}
+          {gate.message && <p role={gate.success ? 'status' : 'alert'}>{gate.message}</p>}
           <button type="submit" disabled={pending}>
             {recovering ? (pending ? 'Resetting…' : 'Reset password') : pending
               ? (mode === 'signup' ? 'Creating account…' : 'Signing in…')
@@ -263,18 +319,14 @@ export function AuthGate({ children }: { children: ReactNode }) {
         </form>
         {mode === 'signin' && <p className="auth-switch">
           <button type="button" className="auth-switch-button" disabled={pending}
-            onClick={() => { setMode('recover'); setGate({ state: 'login', oauth: gate.oauth }) }}>
+            onClick={() => navigate('recover')}>
             Forgot password?
           </button>
         </p>}
         <p className="auth-switch">
           {recovering ? '' : mode === 'signup' ? 'Already have an account? ' : 'New to Hivora? '}
           <button type="button" className="auth-switch-button" disabled={pending}
-            onClick={() => {
-              setMode(mode !== 'signin' ? 'signin' : 'signup')
-              setGate(current => current.state === 'login'
-                ? { state: 'login', oauth: current.oauth } : current)
-            }}>
+            onClick={() => navigate(mode !== 'signin' ? 'signin' : 'signup')}>
             {mode !== 'signin' ? 'Sign in' : 'Create account'}
           </button>
         </p>

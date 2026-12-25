@@ -52,6 +52,7 @@
 .auth-card button:hover { filter: brightness(1.06); }
 .auth-card button:disabled { opacity: .68; }
 .auth-card p { font-size: 13px; color: var(--muted); }
+.auth-card p[role=status] { color: var(--accent); }
 .auth-card p[role=alert] { color: var(--danger); }
 .auth-card form p { margin: 0; }
 .auth-warning {
@@ -79,12 +80,12 @@
   font-weight: 600; font-size: 14px; text-decoration: none;
 }
 .oauth-button:hover { background: var(--surface-3); }
-.oauth-button[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
+.oauth-button[aria-disabled="true"] { color: var(--muted); background: transparent; cursor: not-allowed; }
 .oauth-note { margin: 0; font-size: 12px; }
 .auth-divider { display: flex; align-items: center; gap: 12px; margin: 16px 0 4px; color: var(--muted); font-size: 12px; }
 .auth-divider::before, .auth-divider::after { content: ''; flex: 1; height: 1px; background: var(--border); }
 
-.auth-switch { margin: 18px 0 0; text-align: center; }
+.auth-switch { margin: 6px 0 0; text-align: center; }
 .auth-card button.auth-switch-button {
   width: auto; padding: 0; margin: 0; background: transparent;
   color: var(--accent); font-weight: 650; cursor: pointer;
@@ -95,3 +96,18 @@ dialog.recovery { margin: auto; width: min(388px, 92vw); color: var(--text); }
 .recovery::backdrop { background: rgb(0 0 0 / 60%); }
 .recovery code { display: block; user-select: all; overflow-wrap: anywhere; padding: 12px; background: var(--bg); }
 .recovery p { margin: 16px 0; line-height: 1.5; }
+
+.auth-card .oauth-button, .auth-card input, .auth-card button { min-height: 44px; }
+.auth-card button.auth-home {
+  width: auto; padding: 0; margin: -12px 0 12px;
+  color: var(--muted); background: transparent; font-weight: 500;
+}
+.auth-card button.auth-home:hover { color: var(--accent); }
+.password-field { display: grid; gap: 7px; }
+.password-field > div { position: relative; }
+.password-field input { padding-right: 46px; }
+.auth-card .password-toggle {
+  position: absolute; inset: 0 0 0 auto; width: 44px; display: grid; place-items: center;
+  margin: 0; padding: 0; background: transparent; color: var(--muted);
+}
+.auth-card .password-toggle:hover { color: var(--accent); }
