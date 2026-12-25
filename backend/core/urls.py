@@ -16,6 +16,7 @@ from .onboarding_views import (
     ProviderConnectionTest,
 )
 from .smoke_views import ProviderSmokeView
+from .webhooks import WebhookSettings, WebhookTrigger
 
 app_name = "core"
 urlpatterns = [
@@ -35,6 +36,8 @@ urlpatterns = [
     path("automations/", views.AutomationList.as_view(), name="automation-list"),
     path("automations/<int:pk>/", views.AutomationDetail.as_view(), name="automation-detail"),
     path("automations/<int:pk>/run/", views.AutomationRun.as_view(), name="automation-run"),
+    path("automations/<int:pk>/webhook/", WebhookSettings.as_view(), name="webhook-settings"),
+    path("webhooks/<uuid:pk>/", WebhookTrigger.as_view(), name="webhook-trigger"),
     path("agents/", views.AgentList.as_view(), name="agent-list"),
     path("agents/manage/", views.ManageAgents.as_view(), name="manage-agents"),
     path(
