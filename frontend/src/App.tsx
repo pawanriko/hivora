@@ -75,6 +75,7 @@ function ProfileMenu({ username, isOwner, loggingOut, disabled, onLogout, onRepl
   username: string; isOwner: boolean; loggingOut: boolean; disabled: boolean; onLogout: () => void
   onReplayTour: () => void; onOpenSetup: () => void
 }) {
+  const { regenerate } = useAuth()
   const [open, setOpen] = useState(false)
   const wrapper = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -113,6 +114,8 @@ function ProfileMenu({ username, isOwner, loggingOut, disabled, onLogout, onRepl
       <button type="button" className="profile-logout" onClick={() => { setOpen(false); onReplayTour() }}>
         Replay tour
       </button>
+      {!isOwner && <button type="button" className="profile-logout" disabled={disabled || loggingOut}
+        onClick={() => { setOpen(false); void regenerate() }}>Regenerate recovery code</button>}
       <button type="button" className="profile-logout" disabled={disabled || loggingOut}
         onClick={() => { setOpen(false); onLogout() }}>
         {loggingOut ? 'Signing out…' : 'Sign out'}
