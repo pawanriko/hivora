@@ -83,7 +83,30 @@ def _reported_usage(data, provider):
     return tuple(_token_count(usage.get(field)) for field in fields)
 
 
-def _http_classification(status):
+class RunCredentials(dict):
+    """Shared only by the planner and workers of one run."""
+
+    def __init__(self, credentials):
+        super().__init__(credentials)
+        self.rejected = {}
+
+
+def _http_classification(status, body=None):
+    error = body.get("error") if isinstance(body, dict) else None
+    error = error if isinstance(error, dict) else {}
+    code = error.get("code")
+    details = error.get("details")
+    if code in ("invalid_api_key", "API_KEY_INVALID") or (
+        isinstance(details, list) and any(
+            isinstance(item, dict) and item.get("reason") == "API_KEY_INVALID"
+            for item in details
+        )
+    ):
+        return "invalid_key"
+    if status == 402 or error.get("status") == "RESOURCE_EXHAUSTED":
+        return "quota"
+    if status == 400 and code in ("model_not_found", "model_decommissioned"):
+        return "model_unavailable"
     if status in (401, 403):
         return "authentication"
     if status == 429:
@@ -140,16 +163,29 @@ def clean_text(value, extra_secrets=()):
     return value
 
 
-def _error_usage(error, provider):
+def failure_reason(code, status):
+    if code == "authentication":
+        return "invalid or missing key" if status == 401 else "access denied, check key permissions and region"
+    return {
+        "invalid_key": "invalid API key",
+        "quota": "quota exhausted or billing required",
+        "rate_limited": "rate limit or quota reached",
+        "model_unavailable": "model or endpoint unavailable",
+        "provider_unavailable": "provider unavailable",
+    }.get(code, "request rejected")
+
+
+def _error_details(error, provider):
     # Error bodies may contain credentials or prompts. Extract bounded numeric
-    # counters only and discard the body without exposing any upstream text.
+    # counters and fixed categories only and discard the body without exposing any upstream text.
     try:
         body = error.read(65_537)
         if len(body) <= 65_536:
-            return _reported_usage(json.loads(body), provider)
+            data = json.loads(body)
+            return _reported_usage(data, provider), _http_classification(error.code, data)
     except (ValueError, UnicodeDecodeError, RecursionError, OSError, HTTPException, AttributeError):
         pass
-    return (None, None)
+    return (None, None), _http_classification(error.code)
 
 
 def _request_json(url, headers, payload, *, provider, retries=MAX_RETRIES):
@@ -176,13 +212,13 @@ def _request_json(url, headers, payload, *, provider, retries=MAX_RETRIES):
                     "invalid response", usage=prior_usage + ((None, None),)
                 ) from None
         except HTTPError as error:
-            attempt_usage = _error_usage(error, provider)
-            retryable = error.code in (408, 429, 500, 502, 503, 504)
+            attempt_usage, category = _error_details(error, provider)
+            retryable = category not in ("quota", "invalid_key") and error.code in (408, 429, 500, 502, 503, 504)
             if not retryable or attempt == retries:
                 status = error.code
                 error.close()
                 raise _ProviderError(
-                    f"HTTP {status}", _http_classification(status), status,
+                    f"HTTP {status} — {failure_reason(category, status)}", category, status,
                     prior_usage + (attempt_usage,),
                 ) from None
             delay = _retry_delay(error, attempt)
@@ -399,13 +435,14 @@ def chat(system: str, user: str, model_hint: str | None = None, credentials=None
         raise LLMError("System and user messages must be strings.")
     if len(system) > MAX_INPUT_CHARS or len(user) > MAX_INPUT_CHARS:
         raise LLMError("Prompt exceeds the configured size limit.")
+    rejected = credentials.rejected if isinstance(credentials, RunCredentials) else {}
     credentials = credentials or {}
     saved_secrets = tuple(
         (cred or {}).get("key", "") for cred in credentials.values()
     )
     system = clean_text(system, saved_secrets)
     user = clean_text(user, saved_secrets)
-    order = list(PROVIDER_ORDER)
+    order = list(dict.fromkeys(PROVIDER_ORDER))
     preferred = _hint_provider(model_hint)
     if preferred:
         order.remove(preferred)
@@ -413,6 +450,9 @@ def chat(system: str, user: str, model_hint: str | None = None, credentials=None
     failures = []
     usage = ()
     for name in order:
+        if name in rejected:
+            failures.append(rejected[name])
+            continue
         try:
             key, model, generate = _provider_config(
                 name, model_hint, credentials.get(name),
@@ -430,5 +470,7 @@ def chat(system: str, user: str, model_hint: str | None = None, credentials=None
             )
         except _ProviderError as error:
             failures.append(f"{name}: {error} ({error.code})")
+            if error.http_status in (401, 403) or error.code == "invalid_key":
+                rejected[name] = failures[-1]
             usage += error.usage
     raise LLMError("All providers unavailable (" + "; ".join(failures) + ").", usage=usage)

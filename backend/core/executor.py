@@ -238,7 +238,7 @@ def execute_run(run_id, token):
 
     # Legacy runs (pre-multi-user) belong to the owner.
     actor = run_user if run_user is not None else owner_user()
-    credentials = saved_credentials(actor)
+    credentials = llm.RunCredentials(saved_credentials(actor))
     profile = profile_context(actor)
     allow_env = env_keys_allowed(actor)
 
