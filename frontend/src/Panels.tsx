@@ -1,6 +1,7 @@
 import { Skeleton } from './Skeleton'
 import { useEffect, useState } from 'react'
 import type { Agent, RunDetail, RunSummary, NodeInfo, NodeStatus, WorkspaceView } from './types'
+import { LimitFields, type LimitDraft } from './RunLimits'
 import { Icon } from './Icon'
 import { tokenCount, tokenBreakdown, totalTokens } from './usage'
 import './panels.css'
@@ -10,6 +11,8 @@ type SidebarProps = {
   loading: boolean
   statuses?: Record<string, NodeStatus>
   run: RunDetail | null
+  limits: LimitDraft
+  setLimits: (v: LimitDraft) => void
   goal: string
   setGoal: (v: string) => void
   selected: string
@@ -87,7 +90,7 @@ export function History({
         <label>Status filter
           <select value={status} onChange={e => onStatus(e.target.value)}>
             <option value="">All statuses</option>
-            {['queued', 'running', 'done', 'failed'].map(item => <option key={item} value={item}>{item[0].toUpperCase() + item.slice(1)}</option>)}
+            {['queued', 'running', 'paused', 'done', 'failed'].map(item => <option key={item} value={item}>{item[0].toUpperCase() + item.slice(1)}</option>)}
           </select>
         </label>
       </div>
@@ -119,7 +122,7 @@ export function History({
                   }}>Confirm delete</button>
                   <button type="button" onClick={() => setDeleteId(null)}>Cancel</button>
                 </> : <button type="button" className="hp-danger" aria-label={`Delete ${run.id}`}
-                  disabled={busy || run.status === 'queued' || run.status === 'running'}
+                  disabled={busy || ['queued', 'running', 'paused'].includes(run.status)}
                   onClick={() => setDeleteId(run.id)}>Delete</button>}
               </div>
             </div>
@@ -169,7 +172,7 @@ const destinations = [
 ] as const
 
 export function Sidebar({
-  agents, loading, statuses, run, goal, setGoal, selected, onSelect, collapsed, onToggle, view, onView, busy,
+  agents, loading, statuses, run, goal, setGoal, limits, setLimits, selected, onSelect, collapsed, onToggle, view, onView, busy,
 }: SidebarProps) {
   const goalLength = Array.from(goal.trim()).length
   return (
@@ -223,6 +226,7 @@ export function Sidebar({
               </button>
             ))}
           </div>
+          <LimitFields value={limits} onChange={setLimits} disabled={busy} />
         </div>
       )}
       {view === 'workflow' && (
