@@ -1,3 +1,4 @@
+import { Skeleton } from './Skeleton'
 import { useEffect, useState } from 'react'
 import { api } from './api'
 import { BrandMark, Icon } from './Icon'
@@ -9,6 +10,7 @@ export function Splash() {
   return <main className="splash" aria-label="Hivora welcome">
     <div className="splash-logo"><BrandMark /></div>
     <h1 className="splash-name">Hivora</h1>
+    <Skeleton label="Loading Hivora" shape="line" />
     <p className="splash-msg">Welcome — your agents, one workspace.</p>
   </main>
 }
@@ -27,6 +29,11 @@ const CODING_TOOLS: { kind: ProviderKind; label: string; hint: string }[] = [
 ]
 
 function TestResult({ result }: { result: ProviderTestResult }) {
+  if (result.stored_only || result.error?.code === 'stored_only') {
+    return <p className="connect-hint" role="status">
+      {result.error?.message ?? 'This key is stored only.'}
+    </p>
+  }
   if (result.ok) {
     return <p className="setup-ok" role="status">
       ✓ Key works{result.model ? ' · ' + result.model : ''}
@@ -68,7 +75,7 @@ function KeyCard({ kind, label, hint, connection, storedOnly, disabled, onSaved 
     finally { setBusy(false) }
   }
   async function remove() {
-    if (!connection || busy) return
+    if (!connection || busy || !window.confirm(`Remove the saved ${label} key?`)) return
     setBusy(true); setError(''); setResult(null)
     try { await api.deleteProviderConnection(connection.id); onSaved() }
     catch (e) { setError(e instanceof Error ? e.message : 'Could not remove.') }
@@ -78,7 +85,7 @@ function KeyCard({ kind, label, hint, connection, storedOnly, disabled, onSaved 
     <div className="connect-card-head">
       <strong>{label}</strong>
       {connection?.key_unreadable
-        ? <span className="connect-badge">Key unreadable — paste again</span>
+        ? <span className="connect-badge" data-status="error">Key unreadable — paste again</span>
         : connection?.has_key
           ? <span className="connect-badge">Connected · {connection.key_hint}</span>
           : <span className="connect-hint">{hint}</span>}
@@ -99,7 +106,7 @@ function KeyCard({ kind, label, hint, connection, storedOnly, disabled, onSaved 
       </button>}
       {connection?.has_key && <button type="button" className="connect-remove" disabled={busy} onClick={() => void remove()}>Remove</button>}
     </div>
-    {testing && <p className="connect-hint" role="status">Testing key…</p>}
+    {testing && <Skeleton label="Testing key" shape="line" />}
     {result && <TestResult result={result} />}
     {error && <p className="setup-error" role="alert">{error}</p>}
   </div>
@@ -139,8 +146,8 @@ export function ConnectPanel() {
   return <div className="connect-panel">
     <h3>Free providers</h3>
     <p className="setup-sub">Keys are encrypted on the server and never shown back in full. A key is tested automatically when saved; use <strong>Test key</strong> anytime after that.</p>
-    {loading && <p className="setup-sub" role="status">Loading saved connections…</p>}
-    {FREE_PROVIDERS.map(p => <KeyCard key={p.kind} {...p} connection={byKind(p.kind)} disabled={loading} onSaved={() => void reload()} />)}
+    {loading && !error && <Skeleton label="Loading saved connections" shape="card" />}
+    {!loading && FREE_PROVIDERS.map(p => <KeyCard key={p.kind} {...p} connection={byKind(p.kind)} disabled={loading} onSaved={() => void reload()} />)}
 
     <button type="button" className="setup-ghost" onClick={() => setShowCustom(v => !v)}>
       <Icon name="plus" size={15} /> Add provider
@@ -183,7 +190,7 @@ export function ConnectPanel() {
         <button type="button" className="connect-remove" disabled={customBusy === c.id}
           onClick={() => void (async () => {
             setCustomBusy(c.id); setError('')
-            try { await api.deleteProviderConnection(c.id); await reload() }
+            try { if (window.confirm('Remove this custom provider?')) { await api.deleteProviderConnection(c.id); await reload() } }
             catch (e) { setError(e instanceof Error ? e.message : 'Could not remove.') }
             finally { setCustomBusy(null) }
           })()}>Remove</button>
@@ -193,7 +200,7 @@ export function ConnectPanel() {
 
     <h3>Coding tools</h3>
     <p className="setup-sub">Stored only — Hivora never uses these keys, it just saves them for you.</p>
-    {CODING_TOOLS.map(p => <KeyCard key={p.kind} {...p} storedOnly connection={byKind(p.kind)} disabled={loading} onSaved={() => void reload()} />)}
+    {!loading && CODING_TOOLS.map(p => <KeyCard key={p.kind} {...p} storedOnly connection={byKind(p.kind)} disabled={loading} onSaved={() => void reload()} />)}
     {error && <p className="setup-error" role="alert">{error}</p>}
   </div>
 }
@@ -206,7 +213,7 @@ export function ConnectorsPanel() {
   const [form, setForm] = useState({ name: '', kind: 'mcp' as 'mcp' | 'plugin', transport: 'http' as 'http' | 'stdio', url: '', command: '', args: '' })
 
   async function reload() {
-    try { setConnectors(await api.connectors()) }
+    try { setConnectors(await api.connectors()); setError('') }
     catch (e) { setError(e instanceof Error ? e.message : 'Could not load connectors.') }
   }
   useEffect(() => { void reload() }, [])
@@ -248,7 +255,8 @@ export function ConnectorsPanel() {
         </span>
       </div>
       <p className="connect-hint">{c.kind === 'mcp' ? 'MCP' : 'Plugin'} · {c.transport === 'http' ? c.url : c.command + (c.args.length ? ' ' + c.args.join(' ') : '')}</p>
-      {c.last_error && <p className="setup-error">{c.last_error}</p>}
+      {busyId === c.id && <Skeleton label="Checking connector" shape="line" />}
+      {c.last_error && <p className={c.status === 'error' ? 'setup-error' : 'connect-hint'}>{c.last_error}</p>}
       <div className="connect-row">
         <button type="button" disabled={busyId === c.id} onClick={() => void act(c.id, () => api.testConnector(c.id))}>
           {busyId === c.id ? 'Testing…' : 'Test'}
@@ -258,10 +266,10 @@ export function ConnectorsPanel() {
           {c.enabled ? 'Disable' : 'Enable'}
         </button>
         <button type="button" className="connect-remove" disabled={busyId === c.id}
-          onClick={() => void act(c.id, () => api.deleteConnector(c.id))}>Delete</button>
+          onClick={() => { if (window.confirm('Delete this connector?')) void act(c.id, () => api.deleteConnector(c.id)) }}>Delete</button>
       </div>
     </div>)}
-    {connectors === null && <p className="setup-sub" role="status">Loading connectors…</p>}
+    {connectors === null && !error && <Skeleton label="Loading connectors" rows={2} />}
     {connectors !== null && connectors.length === 0 && <p className="setup-sub">No connectors yet. Add your first MCP server below.</p>}
 
     <div className="connect-card">
