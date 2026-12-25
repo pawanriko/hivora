@@ -72,7 +72,7 @@ def next_run_time(automation, *, from_time=None):
     return now + interval
 
 
-def enqueue_run(goal, *, automation=None, user=None):
+def enqueue_run(goal, *, automation=None, user=None, preserve_schedule=False):
     if clean_text(goal) != goal:
         raise UnsafeGoal("Remove credentials or invalid characters from the goal.")
     required = {"orchestrator"}
@@ -106,10 +106,10 @@ def enqueue_run(goal, *, automation=None, user=None):
         )
         if automation is not None:
             now = timezone.now()
-            Automation.objects.filter(pk=automation.pk).update(
-                last_run_at=now,
-                next_run_at=next_run_time(automation, from_time=now),
-            )
+            updates = {"last_run_at": now}
+            if not preserve_schedule:
+                updates["next_run_at"] = next_run_time(automation, from_time=now)
+            Automation.objects.filter(pk=automation.pk).update(**updates)
         record_run_created(run)
         transaction.on_commit(kick_worker)
     return run
