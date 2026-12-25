@@ -46,6 +46,10 @@ urlpatterns = [
     path("agents/<slug:slug>/", views.AgentDetail.as_view(), name="agent-detail"),
     path("runs/", views.RunList.as_view(), name="run-list"),
     path("runs/<int:pk>/", views.RunDetail.as_view(), name="run-detail"),
+    path(
+        "runs/<int:pk>/tasks/<int:task_id>/retry/",
+        views.RetryTask.as_view(), name="retry-task",
+    ),
     path("runs/<int:pk>/events/", RunEvents.as_view(), name="run-events"),
     path("runs/<int:pk>/export/", RunExport.as_view(), name="run-export"),
     path("runs/<int:pk>/rerun/", views.Rerun.as_view(), name="run-rerun"),
