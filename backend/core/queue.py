@@ -87,8 +87,9 @@ def enqueue_run(goal, *, automation=None, user=None):
     required.update(routed)
     if routed:
         required.add("code-reviewer")
+    user = user if user is not None else getattr(automation, "user", None)
     enabled = set(
-        Agent.objects.filter(enabled=True, slug__in=required).values_list(
+        Agent.for_user(user).filter(enabled=True, slug__in=required).values_list(
             "slug", flat=True
         )
     )
@@ -96,7 +97,7 @@ def enqueue_run(goal, *, automation=None, user=None):
         raise AgentsUnavailable("Unavailable agents: " + ", ".join(sorted(missing)))
     with transaction.atomic():
         run = Run.objects.create(
-            user=user if user is not None else getattr(automation, "user", None),
+            user=user,
             goal=goal,
             status=Run.Status.QUEUED,
             automation=automation,
