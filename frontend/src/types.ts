@@ -57,6 +57,15 @@ export interface AuditEntry {
   details: Record<string, unknown>
 }
 
+export interface CrewTemplate {
+  slug: string
+  name: string
+  description: string
+  goal: string
+  steps: string[]
+  unavailable: string[]
+}
+
 export type AutomationTrigger = 'manual' | 'hourly' | 'daily' | 'weekly'
 export interface Automation {
   id: number; name: string; goal: string; steps: string[]; model: string
