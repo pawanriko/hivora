@@ -1,0 +1,20 @@
+.hook { border-top: 1px solid var(--border); font-size: 13px; }
+.hook button, .hook input {
+  min-height: 44px; border: 1px solid var(--border); border-radius: 8px;
+  padding: 8px 12px; color: var(--text); background: var(--surface-2);
+}
+.hook button { font-weight: 600; }
+.hook button:hover { border-color: var(--accent); }
+.hook button + button { margin-left: 6px; }
+.hook > button {
+  display: flex; justify-content: space-between; align-items: center;
+  border: 0; background: transparent; width: 100%; color: var(--accent); padding-inline: 0;
+}
+.hook-settings, .hook-secret { display: grid; gap: 10px; line-height: 1.55; }
+.hook-settings { padding-bottom: 14px; }
+.hook-settings p { margin: 0; overflow-wrap: anywhere; }
+.hook-settings [role="alert"], .hook .hook-danger { color: var(--danger); }
+.hook-secret { background: var(--accent-soft); padding: 12px; border-radius: 10px; }
+.hook-copy { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
+.hook-copy input { display: block; width: 100%; font-family: monospace; font-size: 14px; margin-top: 4px; }
+.hook-copy [role="status"] { grid-column: 1 / -1; color: var(--accent); }
