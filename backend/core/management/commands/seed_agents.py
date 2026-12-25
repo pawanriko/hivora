@@ -30,7 +30,7 @@ class Command(BaseCommand):
             if not 150 <= len(prompt.split()) <= 250:
                 raise CommandError(f"{slug} prompt must contain 150–250 words.")
             defaults.update(system_prompt=prompt, sort_order=position)
-            _, created = upsert(slug=slug, defaults=defaults)
+            _, created = upsert(member=None, slug=slug, defaults=defaults)
             created_count += int(created)
 
         return self.style.SUCCESS(
