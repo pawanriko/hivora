@@ -1,5 +1,7 @@
 """Same-origin JSON endpoints for Django sessions (owner + public users)."""
 
+import hashlib
+import secrets
 import threading
 
 from django.contrib.auth import authenticate, get_user_model, login, logout
@@ -17,6 +19,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .audit import record_login
+from .models import RecoveryCode
 from .oauth_views import oauth_status
 from .permissions import is_owner
 
@@ -188,4 +191,81 @@ class SignupView(APIView):
             )
             login(request, user)
             record_login(user)
-        return _session(request)
+            code = _issue_code(user)
+        response = _session(request)
+        response.data["recovery_code"] = code
+        return response
+
+
+def _digest(code):
+    # Codes have 192 bits of random entropy, independent of user passwords.
+    return hashlib.sha256(code.encode()).hexdigest()
+
+
+def _issue_code(user):
+    code = secrets.token_urlsafe(24)
+    RecoveryCode.objects.update_or_create(
+        user=user, defaults={"digest": _digest(code)}
+    )
+    return code
+
+
+@method_decorator(never_cache, name="dispatch")
+@method_decorator(csrf_protect, name="dispatch")
+class RegenerateCodeView(APIView):
+    @transaction.atomic
+    def post(self, request):
+        user = get_user_model().objects.select_for_update().get(pk=request.user.pk)
+        if is_owner(user) or not user.is_active or user.password != request.user.password:
+            return Response({"detail": "Recovery unavailable."}, status=403)
+        return Response({"recovery_code": _issue_code(user)})
+
+
+@method_decorator(never_cache, name="dispatch")
+@method_decorator(csrf_protect, name="dispatch")
+class RecoverView(APIView):
+    permission_classes = (AllowAny,)
+    authentication_classes = ()
+
+    def post(self, request):
+        key = "hivora-recovery:" + request.META.get("REMOTE_ADDR", "unknown")
+        if not _reserve_attempt(key):
+            return Response(
+                {"detail": "Too many recovery attempts. Try again in one minute."},
+                status=429,
+                headers={"Retry-After": str(WINDOW_SECONDS)},
+            )
+        data = request.data
+        limits = {"username": 150, "recovery_code": 128, "password": 1024, "confirm": 1024}
+        if not isinstance(data, dict) or set(data) != set(limits) or any(
+            not isinstance(data[k], str) or not 0 < len(data[k]) <= limit
+            or "\x00" in data[k] or any(0xD800 <= ord(c) <= 0xDFFF for c in data[k])
+            for k, limit in limits.items()
+        ):
+            return Response({"detail": "Check all recovery fields."}, status=400)
+        if data["password"] != data["confirm"]:
+            return Response({"detail": "Passwords do not match."}, status=400)
+
+        invalid = Response({"detail": "Invalid username or recovery code."}, status=400)
+        with transaction.atomic():
+            user = get_user_model().objects.select_for_update().filter(
+                username=data["username"], is_active=True
+            ).first()
+            if not user or is_owner(user):
+                return invalid
+            current = RecoveryCode.objects.filter(
+                user=user, digest=_digest(data["recovery_code"])
+            )
+            if not current.exists():
+                return invalid
+            try:
+                validate_password(data["password"], user=user)
+            except ValidationError as exc:
+                return Response({"detail": " ".join(exc.messages)}, status=400)
+            # Consume only the matched digest, atomically with the password change.
+            code = secrets.token_urlsafe(24)
+            if not current.update(digest=_digest(code)):
+                return invalid
+            user.set_password(data["password"])
+            user.save(update_fields=["password"])
+        return Response({"recovery_code": code})
