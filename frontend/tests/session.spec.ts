@@ -10,7 +10,7 @@ test('session gate blocks workspace reads until sign in and rotates the token on
   await page.route('**/api/**', route => {
     const request = route.request()
     const path = new URL(request.url()).pathname
-    const anonymous = { authenticated: false, username: null, csrfToken: 'initial' }
+    const anonymous = { authenticated: false, username: null, csrfToken: 'initial', oauth: { google: true, github: false } }
     if (path === '/api/auth/session/') return route.fulfill({ json: anonymous })
     if (path === '/api/auth/login/' || path === '/api/auth/logout/') {
       writes.push(path + ':' + request.headers()['x-csrftoken'])
@@ -38,6 +38,9 @@ test('session gate blocks workspace reads until sign in and rotates the token on
   await page.getByRole('button', { name: /Profile:/ }).click()
   await page.getByRole('button', { name: 'Sign out' }).click()
   await expect(login).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Continue with Google' })).toHaveAttribute('href', '/api/auth/oauth/google/start/')
+  await expect(page.getByRole('link', { name: 'Continue with GitHub' })).toBeDisabled()
+  await expect(page.locator('.oauth-note')).toContainText('GitHub sign-in is disabled')
   await expect(page.locator('[data-node]')).toHaveCount(0)
   expect(writes).toEqual(['/api/auth/login/:initial', '/api/auth/login/:initial', '/api/auth/logout/:rotated'])
   const storage = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))
@@ -90,6 +93,7 @@ test('an unconfirmed logout rechecks the session without resubmitting', async ({
 
 test('public signup creates an account and opens the workspace', async ({ page }) => {
   await mockBackend(page)
+  const code = randomUUID()
   const password = 'correct-horse-9'
   const writes: string[] = []
   await page.route('**/api/**', route => {
@@ -106,6 +110,7 @@ test('public signup creates an account and opens the workspace', async ({ page }
       }
       return route.fulfill({ json: {
         authenticated: true, username: form.username, csrfToken: 'rotated', is_owner: false,
+        recovery_code: code,
       } })
     }
     return route.fallback()
@@ -125,6 +130,24 @@ test('public signup creates an account and opens the workspace', async ({ page }
   await expect(page.getByRole('alert')).toContainText(/do not match/i)
   await page.getByLabel('Confirm password').fill(password)
   await page.getByRole('button', { name: 'Create account', exact: true }).last().click()
+  await expect(page.getByRole('dialog')).toContainText(code)
+  await page.getByRole('button', { name: 'I’ve saved my code' }).click()
+  await expect(page.getByText(code)).toHaveCount(0)
   await expect(page.locator('[data-node="orchestrator"]')).toBeVisible()
   expect(writes).toEqual(['/api/auth/signup/:initial', '/api/auth/signup/:initial'])
+})
+
+test('missing OAuth setup leaves password sign-in available after callback failure', async ({ page }) => {
+  await page.route('**/api/auth/session/', route => route.fulfill({ json: {
+    authenticated: false, username: null, csrfToken: randomUUID(), oauth: { google: false, github: false },
+  } }))
+  await page.goto('/?auth_error=google')
+  await expect(page.getByRole('alert')).toContainText('Google sign-in did not work')
+  await expect(page.locator('.oauth-note')).toContainText('server setup is incomplete')
+  for (const name of ['Google', 'GitHub']) {
+    const link = page.getByRole('link', { name: 'Continue with ' + name })
+    await expect(link).toBeDisabled()
+    expect(await link.getAttribute('href')).toBeNull()
+  }
+  await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeEnabled()
 })
