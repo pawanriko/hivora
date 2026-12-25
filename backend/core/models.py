@@ -94,7 +94,29 @@ class TokenUsage(models.Model):
         self.usage_calls += 1
 
 
-class Automation(models.Model):
+BUDGET_FIELDS = ("token_limit", "cost_limit_usd", "usd_per_million")
+
+
+class RunBudget(models.Model):
+    """Optional limits and a blended estimate, copied onto each new run."""
+
+    token_limit = models.PositiveIntegerField(null=True, blank=True)
+    cost_limit_usd = models.DecimalField(max_digits=12, decimal_places=6, null=True, blank=True)
+    usd_per_million = models.DecimalField(max_digits=12, decimal_places=6, default=0)
+
+    class Meta:
+        abstract = True
+
+    @property
+    def budget(self):
+        return {key: getattr(self, key) for key in BUDGET_FIELDS}
+
+    @property
+    def capped(self):
+        return self.token_limit is not None or self.cost_limit_usd is not None
+
+
+class Automation(RunBudget):
     """A saved, reusable workflow: goal + ordered agent steps + trigger."""
 
     class Trigger(models.TextChoices):
@@ -111,6 +133,7 @@ class Automation(models.Model):
     goal = models.TextField(max_length=4000)
     # Ordered specialist agent slugs. Empty = let the Orchestrator plan.
     steps = models.JSONField(default=list, blank=True)
+    approval_steps = models.JSONField(default=list, blank=True)
     # Provider/model hint: groq, gemini, openrouter, an allowlisted model
     # ID, or blank for each agent's own model.
     model = models.CharField(max_length=80, blank=True, default="")
@@ -144,10 +167,11 @@ class Automation(models.Model):
         return self.name
 
 
-class Run(TokenUsage):
+class Run(TokenUsage, RunBudget):
     class Status(models.TextChoices):
         QUEUED = "queued", "Queued"
         RUNNING = "running", "Running"
+        PAUSED = "paused", "Awaiting approval"
         DONE = "done", "Done"
         FAILED = "failed", "Failed"
 
@@ -162,6 +186,7 @@ class Run(TokenUsage):
     )
     # Snapshots so editing/deleting an automation cannot change a queued run.
     steps_snapshot = models.JSONField(default=list, blank=True, editable=False)
+    approval_snapshot = models.JSONField(default=list, blank=True, editable=False)
     provider_model = models.CharField(max_length=80, blank=True, default="", editable=False)
     status = models.CharField(max_length=10, choices=Status, default=Status.QUEUED)
     final_result = models.TextField(blank=True)
@@ -195,6 +220,8 @@ class Task(TokenUsage):
     instruction = models.TextField()
     status = models.CharField(max_length=10, choices=Status, default=Status.PENDING)
     output = models.TextField(blank=True)
+    # Only worker failures with a durable checkpoint can be resumed.
+    retryable = models.BooleanField(default=False, editable=False)
     wave = models.PositiveIntegerField(default=1)
     sort_order = models.PositiveIntegerField(default=0)
     started_at = models.DateTimeField(null=True, blank=True)
@@ -214,6 +241,10 @@ class ApprovalItem(models.Model):
         REJECTED = "rejected", "Rejected"
 
     run = models.ForeignKey(Run, related_name="approvals", on_delete=models.CASCADE)
+    # Null for final-result review records, which never drive execution.
+    task = models.OneToOneField(
+        Task, related_name="gate", null=True, blank=True, on_delete=models.CASCADE
+    )
     action = models.TextField()
     status = models.CharField(max_length=10, choices=Status, default=Status.PENDING)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -239,6 +270,7 @@ class AuditEntry(models.Model):
         LOGIN = "login", "Login"
         RUN_CREATED = "run_created", "Run created"
         RUN_FINISHED = "run_finished", "Run finished"
+        TASK_RETRIED = "task_retried", "Task retried"
         APPROVAL_DECIDED = "approval_decided", "Approval decided"
         AGENT_CREATED = "agent_created", "Agent created"
         AGENT_EDITED = "agent_edited", "Agent edited"
