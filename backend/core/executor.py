@@ -215,7 +215,7 @@ def _plan_output(plan):
 def execute_run(run_id, token):
     """Never hold a database lock while calling either provider."""
     with owned_run(run_id, token) as run:
-        agents = Agent.objects.filter(enabled=True).in_bulk(field_name="slug")
+        agents = {a.slug: a for a in Agent.for_user(run.user).filter(enabled=True)}
         boss = agents.get(planning.ORCHESTRATOR)
         if not boss:
             raise planning.PlanningError("Orchestrator is disabled or missing.")
