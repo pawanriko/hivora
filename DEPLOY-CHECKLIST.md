@@ -45,7 +45,7 @@ This is a manual guide, not a deployment receipt. Hivora has not been pushed or 
 
 The Blueprint invokes `build.sh` → installs pinned Python dependencies and locked npm dependencies, builds React with same-origin `/api`, and runs Django collectstatic. `start.sh` → migrates, seeds missing agents without overwriting edits, bootstraps the owner if absent, and starts Gunicorn with one worker/four threads on Render's port. WhiteNoise serves the built app. Migrations are intentionally in startup; no paid pre-deploy step.
 
-- [ ] Wait for a successful build/start. Open your service's HTTPS URL; the owner login should appear.
+- [ ] Wait for a successful build/start. Open your service's HTTPS URL; the sign-in page should appear.
 - [ ] Open `/api/health/` anonymously. Expect HTTP 200 and `{"status":"ok","db":true,"groq_configured":true,"gemini_configured":false}` for only a configured Groq key (the flags reflect actual key presence). HTTP 503 with `db:false` means the DB is unavailable. Health does not check provider validity.
 - [ ] Log in with the chosen owner credentials. On Providers, select the configured provider and click its check button **once**. Check model, elapsed time, reported tokens or “not reported,” and any safe error code/status. This consumes one small real request. Do not hammer the button.
 - [ ] Enter a small harmless goal, e.g. “Write three bullet notes explaining database normalization.” Execute once, watch live task updates, check inspector/history token counts, and download JSON and Markdown.
@@ -59,7 +59,7 @@ Official references: [Render Blueprints](https://render.com/docs/blueprint-spec)
 ## Phase 6 additions (OpenRouter, OAuth, automations)
 
 - [ ] Optional OpenRouter: create a free key at openrouter.ai/keys, set `OPENROUTER_API_KEY` on Render (never in Git/chat). Default model `openrouter/free`; do not buy credits for free models.
-- [ ] Optional Google sign-in: Google Cloud Console → APIs & Services → Credentials → OAuth client ID (Web application). Authorized redirect URI: `https://hivora.onrender.com/api/auth/oauth/google/callback/`. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `HIVORA_OWNER_EMAIL` (your Google email) on Render.
+- [ ] Optional Google sign-in (External audience, In production): Google Cloud Console → APIs & Services → Credentials → OAuth client ID (Web application). Authorized redirect URI: `https://hivora.onrender.com/api/auth/oauth/google/callback/`. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `HIVORA_OWNER_EMAIL` (your Google email) on Render.
 - [ ] Optional GitHub sign-in: GitHub Settings → Developer settings → OAuth Apps → New OAuth App. Authorization callback URL: `https://hivora.onrender.com/api/auth/oauth/github/callback/`. Set `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and `HIVORA_OWNER_GITHUB_USERNAME` on Render.
-- [ ] Migration `0006_automation` runs automatically in `start.sh` on deploy.
-- [ ] After deploy, verify `/api/health/` shows `openrouter_configured`, test Google/GitHub sign-in with the owner account only, and create/run one automation.
+- [ ] Migrations including `0011_oauth_and_member_agents` run automatically in `start.sh` on deploy.
+- [ ] After deploy, verify `/api/health/` shows `openrouter_configured`, test Google/GitHub sign-in with the owner and a separate member account, and create/run one automation.
