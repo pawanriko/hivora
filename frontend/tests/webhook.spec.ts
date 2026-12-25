@@ -52,3 +52,15 @@ test('a webhook token is visible only on issue, rotation and removal require con
   await expect(page.getByRole('button', { name: 'Create webhook' })).toBeVisible()
   expect(token).toBe('')
 })
+
+test('opening Executions fetches runs queued externally since sign-in', async ({ page }) => {
+  await mockBackend(page)
+  const initial = page.waitForResponse(response => new URL(response.url()).pathname === '/api/runs/')
+  await page.goto('/')
+  await initial
+  await page.route('**/api/runs/', route => route.fulfill({ json: [{
+    id: 42, goal: 'External delivery', status: 'paused', created_at: new Date().toISOString(), finished_at: null,
+  }] }))
+  await page.getByRole('button', { name: 'Executions', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Open run 42' })).toBeEnabled()
+})

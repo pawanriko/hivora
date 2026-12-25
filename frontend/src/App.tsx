@@ -403,7 +403,7 @@ export default function App() {
     if (next === view) return
     if (view === 'agents' && document.querySelector('.agent-form[data-dirty="true"]') &&
       !window.confirm('Discard unsaved agent changes?')) return
-    if (next === 'executions' && run && ['running', 'queued'].includes(run.status)) void workflow.refreshHistory()
+    if (next === 'executions') void workflow.refreshHistory()
     setView(next)
   }
   function revealCanvas() {
