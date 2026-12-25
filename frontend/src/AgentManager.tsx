@@ -1,3 +1,4 @@
+import { Skeleton } from './Skeleton'
 import { useEffect, useState, type FormEvent } from 'react'
 import type { ManagedAgent } from './types'
 import { Icon } from './Icon'
@@ -141,7 +142,7 @@ export function AgentManager({ agents, loading, error, busy, onRefresh, onSave }
     <div className="agent-list">
       <div className="agent-list-heading"><h2>Catalog</h2><button type="button" onClick={() => choose(null)} disabled={busy}>New agent</button></div>
       <p className="agent-help">Changes apply to future runs in your workspace. Existing runs keep their original plan.</p>
-      {loading && <div className="hp-skeleton" role="status" aria-label="Loading agents"><i /><i /><i /></div>}
+      {loading && <Skeleton label="Loading agents" />}
       {error && <div role="alert" className="agent-error">{error} <button type="button" onClick={onRefresh}>Retry</button></div>}
       {!loading && !error && !agents.length && <p>No agents yet. Create a specialist to get started.</p>}
       {agents.map(item => <button type="button" className="agent-list-item" key={item.slug}
@@ -154,7 +155,7 @@ export function AgentManager({ agents, loading, error, busy, onRefresh, onSave }
       {(creating || agent) ? <AgentForm key={`${creating ? 'new' : selected}-${version}`}
         agent={creating ? null : agent} busy={busy} onSave={save}
         onCancel={() => { setCreating(false); setSelected(agents[0]?.slug ?? null); setVersion(v => v + 1) }} />
-        : <p className="agent-empty">Select an agent or create a new specialist.</p>}
+        : loading ? <Skeleton shape="card" label="Loading agent details" /> : <p className="agent-empty">Select an agent or create a new specialist.</p>}
     </div>
   </section>
 }
