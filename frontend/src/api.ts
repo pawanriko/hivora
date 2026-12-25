@@ -320,6 +320,22 @@ export const api = {
   async runAutomation(id: number): Promise<RunDetail> {
     return detail(await request('/automations/' + id + '/run/', undefined, {}))
   },
+  async webhook(id: number, method: 'GET' | 'POST' | 'DELETE', signal?: AbortSignal) {
+    const data = await request('/automations/' + id + '/webhook/', signal,
+      method === 'GET' ? undefined : {}, method)
+    if (method === 'DELETE' && data === undefined) return null
+    if (data && typeof data === 'object' && 'path' in data) {
+      if (data.path === null && method === 'GET') return null
+      if (typeof data.path === 'string' && /^\/api\/webhooks\/[a-f0-9-]{36}\/$/.test(data.path)) {
+        const url = new URL(data.path, location.origin).href
+        if (method === 'GET') return { url, token: '' }
+        if (method === 'POST' && 'token' in data && typeof data.token === 'string' && data.token) {
+          return { url, token: data.token }
+        }
+      }
+    }
+    throw new ApiError(200, invalidData)
+  },
   async automationChat(message: string, automationId: number | null, idempotencyKey?: string): Promise<AutomationChatReply> {
     const body: Record<string, unknown> = automationId === null ? { message } : { message, automation_id: automationId }
     if (idempotencyKey && automationId === null) body.idempotency_key = idempotencyKey
