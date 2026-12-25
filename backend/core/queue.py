@@ -18,6 +18,7 @@ from django.db import (
 from django.utils import timezone
 
 from .audit import record_run_created, record_run_finished
+from .budgets import BudgetExceeded, budget_problem
 from .llm import clean_text
 from .models import Agent, ApprovalItem, Automation, Run, Task
 from .routing import approval_actions, route
@@ -72,11 +73,21 @@ def next_run_time(automation, *, from_time=None):
     return now + interval
 
 
-def enqueue_run(goal, *, automation=None, user=None, preserve_schedule=False):
+def enqueue_run(
+    goal, *, automation=None, user=None, preserve_schedule=False, budget=None, source_run=None
+):
     if clean_text(goal) != goal:
         raise UnsafeGoal("Remove credentials or invalid characters from the goal.")
     required = {"orchestrator"}
-    steps = list(automation.steps) if automation is not None else []
+    steps, approvals, model = [], [], ""
+    if automation is not None:
+        steps, approvals, model = automation.steps, automation.approval_steps, automation.model
+        budget = automation.budget
+    elif source_run is not None:
+        steps = source_run.steps_snapshot
+        approvals = source_run.approval_snapshot
+        model = source_run.provider_model
+        budget = source_run.budget
     if steps:
         required.update(steps)
         if {"code-builder", "game-dev"}.intersection(steps):
@@ -101,8 +112,10 @@ def enqueue_run(goal, *, automation=None, user=None, preserve_schedule=False):
             goal=goal,
             status=Run.Status.QUEUED,
             automation=automation,
-            steps_snapshot=steps,
-            provider_model=automation.model if automation is not None else "",
+            steps_snapshot=list(steps),
+            approval_snapshot=list(approvals),
+            provider_model=model,
+            **(budget or {}),
         )
         if automation is not None:
             now = timezone.now()
@@ -115,14 +128,14 @@ def enqueue_run(goal, *, automation=None, user=None, preserve_schedule=False):
     return run
 
 
-def _record_requested_actions(run_id, goal):
-    # Preserve explicit action requests even when the model or worker fails.
-    ApprovalItem.objects.bulk_create(
-        [
-            ApprovalItem(run_id=run_id, action=action)
-            for action in approval_actions(goal)[1:]
-        ]
-    )
+def record_actions_once(run_id, actions):
+    """Keep prior action decisions intact across failed and resumed attempts."""
+    saved = set(ApprovalItem.objects.filter(
+        run_id=run_id, task__isnull=True
+    ).values_list("action", flat=True))
+    ApprovalItem.objects.bulk_create([
+        ApprovalItem(run_id=run_id, action=action) for action in actions if action not in saved
+    ])
 
 
 def reap_expired():
@@ -148,14 +161,15 @@ def reap_expired():
                 # Preserve the known subtotals but mark the full totals unknown.
                 prompt_tokens=None,
                 completion_tokens=None,
-                final_result="Run stopped after its worker lease expired. Start a new run to retry.",
+                final_result="Run stopped after its worker lease expired. Check usage before retrying.",
             )
             if changed:
                 run.status = Run.Status.FAILED
                 record_run_finished(run)
-                _record_requested_actions(pk, run.goal)
+                record_actions_once(pk, approval_actions(run.goal)[1:])
                 Task.objects.filter(run_id=pk, status=Task.Status.WORKING).update(
                     status=Task.Status.FAILED,
+                    retryable=not run.capped,
                     finished_at=now,
                     prompt_tokens=None,
                     completion_tokens=None,
@@ -255,9 +269,10 @@ def _fail_run(run_id, token, message):
                 ]
             )
             record_run_finished(run)
-            _record_requested_actions(run.pk, run.goal)
+            record_actions_once(run.pk, approval_actions(run.goal)[1:])
             run.tasks.filter(status=Task.Status.WORKING).update(
                 status=Task.Status.FAILED,
+                retryable=not budget_problem(run),
                 finished_at=now,
             )
             run.tasks.filter(status=Task.Status.PENDING).update(
@@ -304,7 +319,7 @@ def _work():
                     execute_run(run_id, token)
                 except LostLease:
                     log.warning("Run %s lost its worker lease", run_id)
-                except (LLMError, PlanningError) as exc:
+                except (LLMError, PlanningError, BudgetExceeded) as exc:
                     log.error("Run %s failed (%s)", run_id, type(exc).__name__)
                     message = str(exc)
                     if isinstance(exc, LLMError) and not message.startswith(
