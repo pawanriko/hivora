@@ -75,11 +75,17 @@ Open [http://localhost:5173](http://localhost:5173) and sign in. Vite proxies `/
 
 Use free plans with billing disabled. If a signup requires a card or upgrade, stop. Provider eligibility and quotas can change. A model ID cannot prevent charges on a billed account. Free-tier Gemini data may be used to improve Google products under its terms. Avoid sensitive goals.
 
+## Password recovery for members
+
+Save the one-time code shown at signup in a password manager. Existing members can choose **Profile → Regenerate recovery code** while signed in. Generating a code invalidates the previous one.
+
+Choose **Forgot password?** at sign-in, enter your username and code, then enter and confirm a new password. Save the replacement code and sign in again. Only the code hash is stored. Without a working session, password or code, there is no self-service recovery. Owner access is unchanged.
+
 ## Deploy to Render and Neon
 
 Follow [DEPLOY-CHECKLIST.md](DEPLOY-CHECKLIST.md) for the exact free-tier setup, a manual Web Service alternative, and verification steps. The repository root must contain `render.yaml`, `build.sh`, and `start.sh`. Use a Neon direct TLS connection string because startup runs migrations. Render builds static assets, then starts the single Gunicorn process after migrations, create-only agent seeding and owner bootstrap. No external deployment or account creation is performed by Hivora.
 
-Render Free spins down after 15 minutes without inbound traffic. A cold start can take about a minute. Its filesystem is ephemeral. Render advertises 750 free instance hours per workspace per month, with separate bandwidth and build-minute quotas. Neon Free also has compute, storage and transfer limits (see the official plan link above) and scales to zero after inactivity. Health probes query the database while the service is awake and can consume Neon compute quota. Groq and Gemini apply model-specific request and token quotas. A running job can be interrupted by a restart. Opening an unfinished run resumes queue processing and an expired worker lease marks an abandoned run failed. The owner can rerun it. No paid worker or persistent disk is required.
+Render Free spins down after 15 minutes without inbound traffic. The first request after idle takes about 17 seconds on this deployment and can take longer. To keep it warm during active hours, configure an external uptime monitor to GET `https://hivora.onrender.com/api/health/` every 10 minutes. This consumes Render instance hours and Neon compute. For continuous availability, use an always-on instance. Its filesystem is ephemeral. Render advertises 750 free instance hours per workspace per month, with separate bandwidth and build-minute quotas. Neon Free also has compute, storage and transfer limits (see the official plan link above) and scales to zero after inactivity. Health probes query the database while the service is awake and can consume Neon compute quota. Groq and Gemini apply model-specific request and token quotas. A running job can be interrupted by a restart. Opening an unfinished run resumes queue processing and an expired worker lease marks an abandoned run failed. The owner can rerun it. No paid worker or persistent disk is required.
 
 ## Environment variables
 
