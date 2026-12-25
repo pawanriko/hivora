@@ -144,7 +144,7 @@ def _validate_connection(data, partial=False):
         api_key = data["api_key"].strip()
         if api_key and any(not 33 <= ord(ch) <= 126 for ch in api_key):
             return None, _bad(
-                "API key me spaces ya invalid characters hain — pura key ek line me paste karo."
+                "Paste the entire API key on one line without spaces or special whitespace."
             )
         cleaned["api_key"] = api_key
     if "enabled" in data:
@@ -227,8 +227,8 @@ class ProviderConnectionTest(APIView):
                 "stored_only": True,
                 "error": {
                     "code": "stored_only",
-                    "message": "Stored only — Hivora is key ko test ya use nahi karta. "
-                               "Free providers (OpenRouter/Gemini/Groq) test ho sakte hain.",
+                    "message": "Hivora stores this key without using it. "
+                               "You can test OpenRouter, Gemini, and Groq keys.",
                     "http_status": None,
                 },
             })
@@ -239,8 +239,8 @@ class ProviderConnectionTest(APIView):
                 "stored_only": False,
                 "error": {
                     "code": "key_unreadable",
-                    "message": "Saved key padhi nahi ja rahi (server secret badal gaya hoga). "
-                               "Key dobara paste karke save karo.",
+                    "message": "Hivora could not read the saved key. "
+                               "Paste the key again and save it.",
                     "http_status": None,
                 },
             })
@@ -485,12 +485,12 @@ class ConnectorTest(APIView):
         conn.last_checked_at = timezone.now()
         if not conn.enabled:
             conn.status = Connector.Status.ERROR
-            conn.last_error = "Connector disabled hai — pehle Enable karo, phir test karo."
+            conn.last_error = "This connector is disabled. Enable it before testing."
             conn.save()
             return Response(connector_payload(conn))
         if conn.kind == Connector.Kind.PLUGIN:
             conn.status = Connector.Status.STORED
-            conn.last_error = "Plugins configuration only hain; Hivora inhe run nahi karta."
+            conn.last_error = "Hivora stores plugin settings without running the plugin."
             conn.save()
             return Response(connector_payload(conn))
         if conn.transport == Connector.Transport.STDIO:
@@ -514,13 +514,13 @@ class ConnectorTest(APIView):
                 },
             )
             if not isinstance(init, dict) or "error" in init or "result" not in init:
-                raise _McpError("MCP initialize failed — server ne valid jawab nahi diya.")
+                raise _McpError("MCP initialization failed. The server returned an invalid response.")
             _mcp_call(conn.url, "notifications/initialized", {}, session_id,
                       notification=True)
             tools, _ = _mcp_call(conn.url, "tools/list", {}, session_id)
             listed = tools.get("result", {}).get("tools") if isinstance(tools, dict) else None
             if not isinstance(listed, list):
-                raise _McpError("MCP tools/list failed — server reachable hai par tools nahi mile.")
+                raise _McpError("MCP tools/list failed. The server did not return a valid list of tools.")
             conn.status = Connector.Status.OK
             conn.tools_count = len(listed)
             conn.last_error = ""

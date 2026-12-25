@@ -134,6 +134,7 @@ class SavedKeyTests(TestCase):
             f"/api/provider-connections/{conn.pk}/test/", {}, format="json"
         )
         self.assertEqual(response.data["error"]["code"], "key_unreadable")
+        self.assertIn("Paste the key again", response.data["error"]["message"])
 
     def test_disabled_saved_key_not_used(self):
         self.save_key()
@@ -248,7 +249,7 @@ class McpFixTests(TestCase):
         from core.onboarding_views import _McpError
         mcp_call.side_effect = [
             ({"result": {}}, "s1"), ({}, "s1"),
-            _McpError("MCP tools/list failed — server reachable hai par tools nahi mile."),
+            _McpError("MCP tools/list failed. The server did not return a valid list of tools."),
         ]
         conn = self.make()
         response = self.client.post(f"/api/connectors/{conn.pk}/test/", {}, format="json")
