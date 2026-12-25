@@ -44,7 +44,7 @@ test('a crew selected on the canvas becomes an editable manual automation withou
   await clone.click()
   await expect(dialog).toHaveCount(0)
   await expect(page.getByRole('heading', { name: 'Edit automation' })).toBeVisible()
-  await expect(page.getByLabel('Goal', { exact: true })).toHaveValue(template.goal)
+  await expect(page.getByRole('textbox', { name: 'Goal', exact: true })).toHaveValue(template.goal)
   await expect(page.getByLabel('Trigger / schedule')).toHaveValue('manual')
   await expect(page.getByLabel('Provider / model')).toHaveValue('')
   await expect(page.getByRole('heading', { name: template.name })).toBeVisible()
@@ -80,11 +80,11 @@ test('invalid template data is rejected, mobile retry works and Escape closes th
   let failed = false
   await page.route('**/api/templates/', route => {
     if (failed) return route.fallback()
-    failed = true
     return route.fulfill({ json: [{ ...template, slug: '../invalid' }] })
   })
   await browse.click()
   await expect(dialog.getByRole('alert')).toBeVisible()
+  failed = true
   await dialog.getByRole('button', { name: 'Retry' }).click()
   await expect(clone).toBeEnabled()
   expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
