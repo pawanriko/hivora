@@ -188,7 +188,15 @@ function detail(value: unknown): RunDetail {
   return { ...value, tasks: value.tasks, approvals: value.approvals, final_result: value.final_result }
 }
 
-async function auth(path: string, signal?: AbortSignal, body?: object): Promise<Session> {
+function recoveryCode(data: unknown): string {
+  if (!data || typeof data !== 'object' || !('recovery_code' in data) ||
+      typeof data.recovery_code !== 'string' || !data.recovery_code) {
+    throw new ApiError(200, invalidData)
+  }
+  return data.recovery_code
+}
+
+async function auth(path: string, signal?: AbortSignal, body?: object): Promise<Session & { code?: string }> {
   const data = await request('/auth/' + path + '/', signal, body)
   if (!data || typeof data !== 'object' || !('authenticated' in data) ||
       !('username' in data) || !('csrfToken' in data) ||
@@ -206,7 +214,8 @@ async function auth(path: string, signal?: AbortSignal, body?: object): Promise<
   const isOwner = 'is_owner' in data && data.is_owner === true
   if (data.authenticated === true && typeof data.username === 'string' && data.username) {
     csrfToken = data.csrfToken
-    return { authenticated: true, username: data.username, csrfToken, oauth, is_owner: isOwner }
+    return { authenticated: true, username: data.username, csrfToken, oauth, is_owner: isOwner,
+      code: path === 'signup' ? recoveryCode(data) : undefined }
   }
   if (data.authenticated === false && data.username === null) {
     csrfToken = data.csrfToken
@@ -262,6 +271,9 @@ export const api = {
   session: (signal?: AbortSignal) => auth('session', signal),
   login: (username: string, password: string, signal?: AbortSignal) =>
     auth('login', signal, { username, password }),
+  recover: async (username: string, recovery_code: string, password: string, confirm: string) =>
+    recoveryCode(await request('/auth/recover/', undefined, { username, recovery_code, password, confirm })),
+  regenerate: async () => recoveryCode(await request('/auth/regenerate/', undefined, {})),
   signup: (username: string, password: string, signal?: AbortSignal) =>
     auth('signup', signal, { username, password }),
   logout: (signal?: AbortSignal) => auth('logout', signal, {}),
