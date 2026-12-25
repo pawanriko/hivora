@@ -102,6 +102,8 @@
 body { margin: 0; min-width: 320px; min-height: 100vh; }
 button, textarea, input, select { font: inherit; }
 button { cursor: pointer; }
+input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
+input[type=checkbox] { accent-color: var(--accent); }
 button:disabled { cursor: not-allowed; }
 button:focus-visible, textarea:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible {
   outline: 2px solid var(--accent);
