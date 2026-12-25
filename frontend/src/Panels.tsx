@@ -1,3 +1,4 @@
+import { Skeleton } from './Skeleton'
 import { useEffect, useState } from 'react'
 import type { Agent, RunDetail, RunSummary, NodeInfo, NodeStatus, WorkspaceView } from './types'
 import { Icon } from './Icon'
@@ -6,6 +7,7 @@ import './panels.css'
 
 type SidebarProps = {
   agents: Agent[]
+  loading: boolean
   statuses?: Record<string, NodeStatus>
   run: RunDetail | null
   goal: string
@@ -90,7 +92,7 @@ export function History({
         </label>
       </div>
       {error && <p role="alert">{error}</p>}
-      {loading && <div className="hp-skeleton" role="status" aria-label="Loading executions"><i /><i /><i /></div>}
+      {loading && <Skeleton label="Loading executions" />}
       {!loading && !error && !runs.length && (
         <p>Run a workflow to see its history here.</p>
       )}
@@ -167,7 +169,7 @@ const destinations = [
 ] as const
 
 export function Sidebar({
-  agents, statuses, run, goal, setGoal, selected, onSelect, collapsed, onToggle, view, onView, busy,
+  agents, loading, statuses, run, goal, setGoal, selected, onSelect, collapsed, onToggle, view, onView, busy,
 }: SidebarProps) {
   const goalLength = Array.from(goal.trim()).length
   return (
@@ -227,7 +229,7 @@ export function Sidebar({
         <section className="hp-agents" aria-label="Agents">
           {!collapsed && <h3>Agents <span>{agents.length}</span></h3>}
           <div>
-            {agents.map(agent => {
+            {loading ? <Skeleton label="Loading specialists" /> : agents.map(agent => {
               const task = run?.tasks.find(task => task.agent.slug === agent.slug)
               const state = statuses?.[agent.slug] ?? task?.status ?? (run ? 'not-selected' : 'idle')
               const text = state.replace('-', ' ')

@@ -1,3 +1,4 @@
+import { Skeleton } from './Skeleton'
 import { useEffect, useRef, useState } from 'react'
 import { BrandMark, Icon } from './Icon'
 import { Canvas } from './Canvas'
@@ -108,15 +109,15 @@ function ProfileMenu({ username, isOwner, loggingOut, disabled, onLogout, onRepl
         <span className="profile-avatar profile-avatar-large" aria-hidden="true">{initial}</span>
         <span className="profile-menu-user"><strong>{username}</strong><small>{isOwner ? 'Owner' : 'Member'}</small></span>
       </div>
-      <button type="button" className="profile-logout" onClick={() => { setOpen(false); onOpenSetup() }}>
+      <button type="button" className="profile-action" onClick={() => { setOpen(false); onOpenSetup() }}>
         Setup &amp; connectors
       </button>
-      <button type="button" className="profile-logout" onClick={() => { setOpen(false); onReplayTour() }}>
+      <button type="button" className="profile-action" onClick={() => { setOpen(false); onReplayTour() }}>
         Replay tour
       </button>
-      {!isOwner && <button type="button" className="profile-logout" disabled={disabled || loggingOut}
+      {!isOwner && <button type="button" className="profile-action" disabled={disabled || loggingOut}
         onClick={() => { setOpen(false); void regenerate() }}>Regenerate recovery code</button>}
-      <button type="button" className="profile-logout" disabled={disabled || loggingOut}
+      <button type="button" className="profile-action profile-logout" disabled={disabled || loggingOut}
         onClick={() => { setOpen(false); onLogout() }}>
         {loggingOut ? 'Signing out…' : 'Sign out'}
       </button>
@@ -218,6 +219,7 @@ function RunSummary({ run, step, busy, onDecide }: {
       </button>}
       {!run && <span className="summary-hint">No run selected</span>}
     </div>
+    {busy && <Skeleton label="Updating workflow" shape="line" />}
     <div className="metrics">
       <div className="metric"><span>Status</span><strong className="metric-state"><i data-active={!!run} />{state}</strong></div>
       <div className="metric metric-progress"><span>Progress</span><strong>{progress}%</strong>
@@ -432,6 +434,7 @@ export default function App() {
   const seeded = connected && workflow.agents.length > 0
   const readyToExecute = connected && workflow.agents.some(agent => agent.slug === 'orchestrator')
   return <div className="app-shell" data-left={leftCollapsed ? 'closed' : 'open'} data-right={rightCollapsed ? 'closed' : 'open'}>
+    <a className="skip-content" href="#workspace">Skip to workspace</a>
     <header className="topbar">
       <div className="brand"><BrandMark /><span>Hivora</span></div>
       <div className="breadcrumbs" aria-label="Breadcrumb"><span>Workflows</span><Icon name="chevron-right" size={15} /><strong>AI Agent Swarm</strong></div>
@@ -453,10 +456,10 @@ export default function App() {
       </div>
     </header>
     <div className="workspace-layout">
-      <Sidebar agents={agents} statuses={statuses} run={run} goal={workflow.goal} setGoal={workflow.setGoal}
+      <Sidebar agents={agents} loading={workflow.loading} statuses={statuses} run={run} goal={workflow.goal} setGoal={workflow.setGoal}
         selected={selected} onSelect={select} collapsed={leftCollapsed} onToggle={() => setLeftCollapsed(v => !v)}
         view={view} onView={changeView} busy={workflow.busy || step !== null} />
-      <main className="workspace-main">
+      <main className="workspace-main" tabIndex={-1} id="workspace">
         <div className="workspace-header" ref={canvasHeader}>
           <div className="workspace-name">
             <div className="workspace-icon"><Icon name={views[view].icon} size={21} /></div>
@@ -481,7 +484,9 @@ export default function App() {
           {!connected && <button type="button" onClick={() => void workflow.reloadAgents()}>Retry</button>}
           <button type="button" aria-label="Dismiss error" onClick={workflow.clearError}><Icon name="x" size={15} /></button>
         </div>}
-        {view === 'workflow' ? <>
+        {workflow.opening && <Skeleton label="Opening run" shape="line" />}
+        {view === 'workflow' && workflow.loading ? <Skeleton label="Loading workflow" shape="canvas" />
+          : view === 'workflow' ? <>
           <div className="editor-body">
             <Canvas agents={agents} run={run} goal={workflow.goal} selected={selected} onSelect={select} replayStep={step} fitKey={Number(leftCollapsed) + 2 * Number(rightCollapsed)} />
             <Inspector node={node} run={run} collapsed={rightCollapsed} onToggle={() => setRightCollapsed(v => !v)} />
@@ -497,7 +502,7 @@ export default function App() {
                 <div className="agent-list">
                   <div className="agent-list-heading"><h2>Catalog</h2></div>
                   <p className="agent-help">These built-in agents belong to your workspace. Choose them in a goal or automation.</p>
-                  {catalogueAgents.map(item => <div className="agent-list-item" key={item.slug}>
+                  {workflow.loading ? <Skeleton label="Loading agents" /> : catalogueAgents.map(item => <div className="agent-list-item" key={item.slug}>
                     <Icon name={item.icon} size={17} /><span><strong>{item.name}</strong><small>{item.enabled ? item.role : 'Disabled'}</small></span>
                   </div>)}
                 </div>
