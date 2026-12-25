@@ -140,7 +140,7 @@ export function AgentManager({ agents, loading, error, busy, onRefresh, onSave }
   return <section className="agent-manager" aria-label="Agent management">
     <div className="agent-list">
       <div className="agent-list-heading"><h2>Catalogue</h2><button type="button" onClick={() => choose(null)} disabled={busy}>New agent</button></div>
-      <p className="agent-help">Shared specialist agents that run every workflow. Changes here apply to future runs for all accounts; existing runs keep the plan they started with.</p>
+      <p className="agent-help">Changes apply to future runs in your workspace. Existing runs keep their original plan.</p>
       {loading && <div className="hp-skeleton" role="status" aria-label="Loading agents"><i /><i /><i /></div>}
       {error && <div role="alert" className="agent-error">{error} <button type="button" onClick={onRefresh}>Retry</button></div>}
       {!loading && !error && !agents.length && <p>No agents yet. Create a specialist to get started.</p>}
