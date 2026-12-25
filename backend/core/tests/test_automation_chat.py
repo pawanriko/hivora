@@ -39,6 +39,18 @@ class AutomationChatTests(TestCase):
         return self.client.post("/api/automation-chat/", payload, format="json")
 
     @patch.dict(os.environ, NO_KEYS, clear=True)
+    def test_english_examples_create_edit_and_clarify(self):
+        reply = self.chat("Create weekly database study notes with Exam Coach").json()
+        self.assertEqual(reply["automation"]["steps"], ["exam-coach"])
+        self.assertEqual(reply["automation"]["trigger"], "weekly")
+        pk = reply["automation"]["id"]
+        updated = self.chat("Rename to Morning Brief", pk).json()
+        self.assertEqual(updated["automation"]["name"], "Morning Brief")
+        self.assertIn("Updated", updated["reply"])
+        self.assertIn("What would you like", self.chat("hi", pk).json()["reply"])
+        self.assertIn("What should", self.chat("hi").json()["reply"])
+
+    @patch.dict(os.environ, NO_KEYS, clear=True)
     def test_local_create_hinglish_daily_with_name_and_agent(self):
         response = self.chat(
             "Roz subah tech news ka summary banao with Researcher, "
@@ -50,6 +62,7 @@ class AutomationChatTests(TestCase):
         self.assertIsNone(data["provider"])
         self.assertEqual(data["action"], "created")
         self.assertIn("local parser", data["reply"])
+        self.assertIn("Created “Daily Tech”", data["reply"])
         automation = data["automation"]
         self.assertEqual(automation["name"], "Daily Tech")
         self.assertEqual(automation["trigger"], "daily")

@@ -290,7 +290,7 @@ def _local_spec(message, automation, agents):
 
 _SYSTEM = """You turn one owner instruction into an automation spec for Hivora.
 Reply with ONLY a JSON object, no markdown, with keys:
-{"action":"create"|"update"|"clarify","reply":"short friendly reply in the user's language (English/Hinglish)","name":str|null,"goal":str|null,"steps":[agent slugs]|null,"trigger":"manual"|"hourly"|"daily"|"weekly"|null,"model":str|null,"enabled":bool|null,"run_time":"HH:MM"|null,"changes":[short strings]}
+{"action":"create"|"update"|"clarify","reply":"short, friendly reply in American English","name":str|null,"goal":str|null,"steps":[agent slugs]|null,"trigger":"manual"|"hourly"|"daily"|"weekly"|null,"model":str|null,"enabled":bool|null,"run_time":"HH:MM"|null,"changes":[short strings in English]}
 Rules:
 - If an existing automation is given, action is "update" and only include fields that change; steps, when present, is the full new ordered list.
 - If no existing automation is given, action is "create" and name, goal, trigger, enabled must be set (steps may be [] to let the Orchestrator plan).
@@ -385,20 +385,17 @@ def _provider_spec(message, automation, agents, user=None):
 def _clarify_reply(automation):
     if automation is not None:
         return (
-            f"'{automation.name}' me kya change karun? Bol sakte ho: "
-            "naam badal ke …, roz / har ghante / weekly kar do, "
-            "band karo / chalu karo, koi agent add ya remove karo, "
-            "ya naya goal batao."
+            f"What would you like to change in “{automation.name}”? "
+            "Try “run weekly”, “disable”, or “add Researcher”."
         )
     return (
-        "Thoda aur batao — automation kya kaam karegi? Example: "
-        "'Roz subah tech news ka summary banao, naam Daily Tech rakho' "
-        "ya 'Har hafte exam revision notes banao with Exam Coach'."
+        "What should the automation do? Try “Create weekly study notes "
+        "with Exam Coach”."
     )
 
 
 class AutomationChat(APIView):
-    """POST {message, automation_id?} -> create/edit/clarify, honestly labelled."""
+    """POST {message, automation_id?} -> create/edit/clarify, labeled by mode."""
 
     def post(self, request):
         data = request.data
@@ -410,24 +407,24 @@ class AutomationChat(APIView):
         message = data.get("message")
         if not isinstance(message, str) or not message.strip():
             return Response(
-                {"detail": "Message khali hai — automation ka kaam batao."},
+                {"detail": "Describe what the automation should do."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         message = message.strip()
         if len(message) > MAX_MESSAGE_CHARS:
             return Response(
-                {"detail": f"Message {MAX_MESSAGE_CHARS} characters se chhota rakho."},
+                {"detail": f"Use up to {MAX_MESSAGE_CHARS} characters."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         # Never forward or store credential-looking text, provider or not.
         if message != clean_text(message) or _CREDENTIAL.search(message):
             return Response(
-                {"detail": "Credentials/API keys chat me mat bhejo — wo hissa hata ke dobara bhejo."},
+                {"detail": "Remove credentials and API keys before sending your message."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         if _PAID_MODEL.search(message):
             return Response(
-                {"detail": "Paid model allowed nahi hai. Groq, Gemini ya OpenRouter (free) use karo."},
+                {"detail": "Choose a free model from Groq, Gemini, or OpenRouter."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         idempotency_key = data.get("idempotency_key")
@@ -437,7 +434,7 @@ class AutomationChat(APIView):
             or not re.fullmatch(r"[A-Za-z0-9_-]+", idempotency_key)
         ):
             return Response(
-                {"detail": "idempotency_key invalid hai."},
+                {"detail": "Invalid idempotency key."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         if idempotency_key and data.get("automation_id") is None:
@@ -446,7 +443,7 @@ class AutomationChat(APIView):
             ).first()
             if existing is not None:
                 return Response({
-                    "reply": f"Automation pehle hi ban chuka hai: '{existing.name}'. Duplicate nahi banaya.",
+                    "reply": f"“{existing.name}” already exists. No duplicate was created.",
                     "mode": "local-parser", "provider": None, "model": None,
                     "action": "created",
                     "automation": AutomationSerializer(existing).data,
@@ -457,7 +454,7 @@ class AutomationChat(APIView):
         if automation_id is not None:
             if type(automation_id) is not int:
                 return Response(
-                    {"detail": "automation_id ek number hona chahiye."},
+                    {"detail": "Automation ID must be an integer."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             automation = get_object_or_404(
@@ -476,11 +473,11 @@ class AutomationChat(APIView):
             except (llm.LLMError, ValueError, TypeError):
                 action, fields, changes = _local_spec(message, automation, agents)
                 reply = ""
-                note = "Provider se jawab nahi mila, isliye local parser use kiya. "
+                note = "The provider could not process your request. I used the local parser. "
         else:
             action, fields, changes = _local_spec(message, automation, agents)
             reply = ""
-            note = "Koi provider key configured nahi hai, isliye local parser use kiya. "
+            note = "No provider key is set. I used the local parser. "
 
         if action == "clarify":
             return Response(
@@ -504,7 +501,7 @@ class AutomationChat(APIView):
             errors = serializer.errors
             detail = next(
                 (str(items[0]) for items in errors.values() if items),
-                "Automation spec valid nahi hai.",
+                "Check the automation settings and try again.",
             )
             return Response(
                 {"detail": detail, "mode": mode, "action": "rejected"},
@@ -535,13 +532,13 @@ class AutomationChat(APIView):
         if not reply:
             if action == "create":
                 reply = (
-                    f"Automation bana diya: '{saved.name}' "
+                    f"Created “{saved.name}” "
                     f"(trigger: {saved.trigger}, "
                     f"steps: {', '.join(saved.steps) or 'orchestrator plans'}). "
-                    "Yahi bol ke edit bhi karwa sakte ho."
+                    "You can edit it here."
                 )
             else:
-                reply = "Ho gaya — " + "; ".join(changes) + "."
+                reply = "Updated — " + "; ".join(changes) + "."
         return Response(
             {
                 "reply": note + reply,
