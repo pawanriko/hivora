@@ -1,3 +1,4 @@
+import { Webhook } from './Webhook'
 import { Skeleton } from './Skeleton'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api } from './api'
@@ -213,6 +214,7 @@ export function Automations({ agents, onRun, showCrews, onCloseCrews }: {
           <dt>Next run</dt><dd>{when(item.next_run_at)}</dd>
           <dt>Last run</dt><dd>{when(item.last_run_at)}</dd>
         </dl>
+        <Webhook id={item.id} enabled={item.enabled} />
         <div className="auto-actions">
           <button type="button" disabled={runningId !== null} onClick={() => void runNow(item)}>
             <Icon name="play" size={14} /> {runningId === item.id ? 'Starting…' : 'Run now'}
