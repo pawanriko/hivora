@@ -230,6 +230,12 @@ function RunSummary({ run, step, busy, onDecide }: {
         {run && <span>{tokenBreakdown(run)}</span>}
       </div>
     </div>
+    {step === null && run?.status === 'failed' && run.final_result.startsWith('All providers unavailable (') &&
+      <div role="alert" style={{ overflowWrap: 'anywhere' }}>
+        <strong>Provider checks failed. Review keys in Connectors or Render.</strong>
+        <ul>{run.final_result.slice('All providers unavailable ('.length).replace(/\)\.$/, '').split('; ')
+          .map((reason, index) => <li key={index}>{reason}</li>)}</ul>
+      </div>}
     {expanded && run && step === null && <div className="result-details">
       <div className="result-section">
         <div className="result-heading"><h3>Final result</h3><div className="report-actions">
