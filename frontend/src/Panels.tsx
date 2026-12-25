@@ -160,21 +160,27 @@ function PanelToggle({ side, collapsed, onToggle }: {
   )
 }
 
+// Beginner-first: everyday actions up top, power tools under "More".
 const destinations = [
-  ['workflow', 'Workflow', 'workflow'],
-  ['chat', 'Chat', 'message-circle'],
-  ['automations', 'Automations', 'zap'],
-  ['executions', 'Executions', 'history'],
-  ['agents', 'Agents', 'layers'],
-  ['providers', 'Providers', 'activity'],
-  ['connectors', 'Connectors', 'network'],
-  ['audit', 'Audit', 'list-checks'],
+  ['chat', 'Chat', 'message-circle', 'Ask anything, or describe a task in plain words'],
+  ['templates', 'Templates', 'layers', 'Ready-made automations — pick one and go'],
+  ['automations', 'Automations', 'zap', 'Tasks that run by themselves, on a schedule'],
+  ['workflow', 'Workflow', 'workflow', 'Give a goal and watch AI helpers work on it'],
+] as const
+const advancedDestinations = [
+  ['executions', 'Executions', 'history', 'History of past runs'],
+  ['agents', 'Agents', 'layers', 'Your AI helpers catalogue'],
+  ['providers', 'Providers', 'activity', 'AI models and usage'],
+  ['connectors', 'Connectors', 'network', 'Settings, API keys and connected tools'],
+  ['audit', 'Audit', 'list-checks', 'Your activity log'],
 ] as const
 
 export function Sidebar({
   agents, loading, statuses, run, goal, setGoal, limits, setLimits, selected, onSelect, collapsed, onToggle, view, onView, busy,
 }: SidebarProps) {
   const goalLength = Array.from(goal.trim()).length
+  const [showAdvanced, setShowAdvanced] = useState(() =>
+    advancedDestinations.some(([page]) => page === view))
   return (
     <aside className="hp-sidebar" aria-label="Workflow sidebar" data-collapsed={collapsed}>
       <header className="hp-heading">
@@ -182,21 +188,24 @@ export function Sidebar({
         <PanelToggle side="left" collapsed={collapsed} onToggle={onToggle} />
       </header>
       <nav aria-label="Workspace">
-        {destinations.map(([page, label, icon]) => {
-          return (
-            <button
-              type="button"
-              key={page}
-              title={label}
-              aria-label={label}
-              aria-current={page === view ? 'page' : undefined}
-              onClick={() => onView(page)}
-            >
-              <Icon name={icon} size={16} />
-              <span>{label}</span>
-            </button>
-          )
-        })}
+        {destinations.map(([page, label, icon, hint]) => (
+          <button type="button" key={page} title={hint} aria-label={label}
+            aria-current={page === view ? 'page' : undefined} onClick={() => onView(page)}>
+            <Icon name={icon} size={16} /><span>{label}</span>
+          </button>
+        ))}
+        <button type="button" className="hp-more" aria-expanded={showAdvanced}
+          aria-label="More options" title="History, AI helpers, settings and keys"
+          onClick={() => setShowAdvanced(v => !v)}>
+          <Icon name="list-checks" size={16} /><span>More</span>
+          <span aria-hidden="true">{showAdvanced ? '▾' : '▸'}</span>
+        </button>
+        {showAdvanced && advancedDestinations.map(([page, label, icon, hint]) => (
+          <button type="button" key={page} className="hp-advanced" title={hint} aria-label={label}
+            aria-current={page === view ? 'page' : undefined} onClick={() => onView(page)}>
+            <Icon name={icon} size={16} /><span>{label}</span>
+          </button>
+        ))}
       </nav>
       {!collapsed && view === 'workflow' && (
         <div className="hp-goal">

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { mockBackend } from './backend'
+import { mockBackend, openAdvanced } from './backend'
 
 test('execution history loads the next page', async ({ page }) => {
   await mockBackend(page)
@@ -12,7 +12,7 @@ test('execution history loads the next page', async ({ page }) => {
     return route.fulfill({ json: Array.from({ length: count }, (_, i) => ({ ...row, id: 100 - offset - i })) })
   })
   await page.goto('/')
-  await page.getByRole('button', { name: 'Executions', exact: true }).click()
+  await openAdvanced(page, 'Executions')
   await page.getByRole('button', { name: 'Load more' }).click()
   await expect(page.getByRole('button', { name: 'Open run 49', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Load more' })).toBeHidden()

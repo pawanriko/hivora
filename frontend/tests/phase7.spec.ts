@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { mockBackend } from './backend'
+import { mockBackend, openAdvanced } from './backend'
 
 test('splash shows Hivora welcome before the workspace', async ({ page }) => {
   await mockBackend(page)
@@ -52,7 +52,7 @@ test('connectors view lists free providers, coding tools and MCP form', async ({
   await mockBackend(page)
   await page.goto('/')
   await expect(page.locator('[data-node="orchestrator"]')).toBeVisible({ timeout: 8000 })
-  await page.getByRole('button', { name: 'Connectors', exact: true }).click()
+  await openAdvanced(page, 'Connectors')
   await expect(page.getByRole('heading', { name: 'Free providers' })).toBeVisible()
   for (const label of ['OpenRouter', 'Gemini', 'Groq', 'Codex', 'ChatGPT', 'Cursor', 'Claude']) {
     await expect(page.getByText(label, { exact: true }).first()).toBeVisible()

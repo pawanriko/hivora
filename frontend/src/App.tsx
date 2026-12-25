@@ -14,6 +14,7 @@ import { Providers, Audit } from './Operations'
 import { Automations } from './Automations'
 import { ConnectPanel, ConnectorsPanel, OnboardingWizard, Tour } from './Setup'
 import { AutomationChat } from './AutomationChat'
+import { Templates } from './Templates'
 import { totalTokens, tokenBreakdown } from './usage'
 import type { RunDetail, Usage, UserProfile, WorkspaceView } from './types'
 import './app.css'
@@ -303,13 +304,14 @@ function RunSummary({ run, step, busy, onDecide, onRetry, onOpenConnectors, onRe
 }
 
 const views = {
-  workflow: { title: 'Workflow canvas', icon: 'network', description: '' },
-  chat: { title: 'Automation chat', icon: 'message-circle', description: 'Describe it in plain words — create and edit automations by chatting' },
+  workflow: { title: 'Workflow canvas', icon: 'network', description: 'Give a goal — AI helpers plan and do the work' },
+  templates: { title: 'Templates', icon: 'layers', description: 'Ready-made automations. Pick one, tweak it, done.' },
+  chat: { title: 'Automation chat', icon: 'message-circle', description: 'Ask anything, or describe a task in plain words' },
   agents: { title: 'Agent management', icon: 'layers', description: 'Manage your specialist catalog' },
-  automations: { title: 'Automations', icon: 'zap', description: 'Saved workflows you can run or schedule' },
-  executions: { title: 'Execution history', icon: 'history', description: 'Previous workflow runs' },
+  automations: { title: 'Automations', icon: 'zap', description: 'Tasks that run by themselves — run now or schedule them' },
+  executions: { title: 'Execution history', icon: 'history', description: 'Everything you ran before, newest first' },
   providers: { title: 'Providers', icon: 'activity', description: 'Check model access and usage' },
-  connectors: { title: 'Connectors', icon: 'network', description: 'Providers, coding tools, plugins and MCP servers' },
+  connectors: { title: 'Connectors', icon: 'network', description: 'Settings, API keys and connected tools' },
   audit: { title: 'Audit log', icon: 'list-checks', description: 'Your activity, newest first' },
 }
 
@@ -546,6 +548,7 @@ export default function App() {
             onOpenConnectors={() => changeView('connectors')} onRerun={id => void rerun(id)} />
 
         </> : view === 'chat' ? <AutomationChat onOpenAutomations={() => changeView('automations')} />
+          : view === 'templates' ? <Templates onOpenAutomations={() => changeView('automations')} onOpenConnectors={() => changeView('connectors')} />
           : view === 'automations' ? <Automations agents={catalogueAgents}
               showCrews={showCrews} onCloseCrews={() => setShowCrews(false)} onRun={id => void openRun(id)}
               onOpenConnectors={() => changeView('connectors')} />

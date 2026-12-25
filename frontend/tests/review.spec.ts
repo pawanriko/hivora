@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { agents, mockBackend } from './backend'
+import { agents, mockBackend, openAdvanced } from './backend'
 
 test('unknown icon names cannot crash the workspace', async ({ page }) => {
   await mockBackend(page)
@@ -19,7 +19,7 @@ test('historical agents remain visible when disabled in the catalog', async ({ p
     json: agents.filter(agent => agent.slug !== 'code-reviewer'),
   }))
   await page.goto('/')
-  await page.getByRole('button', { name: 'Executions', exact: true }).click()
+  await openAdvanced(page, 'Executions')
   await page.getByRole('button', { name: 'Open run 17', exact: true }).click()
   await expect(page.locator('[data-node="code-reviewer"]')).toBeVisible()
   await page.locator('[data-node="code-reviewer"]').click()
@@ -41,7 +41,7 @@ test('an approval response from another run cannot replace the current decision'
     json: { id: 53, run: 99, action: 'Accept the proposed plan', status: 'approved', created_at: '2026-01-01T00:00:00Z' },
   }))
   await page.goto('/')
-  await page.getByRole('button', { name: 'Executions', exact: true }).click()
+  await openAdvanced(page, 'Executions')
   await page.getByRole('button', { name: 'Open run 17', exact: true }).click()
   await page.getByRole('button', { name: 'Approve', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('Unexpected approval response')

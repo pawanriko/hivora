@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { agents, goal, mockBackend } from './backend'
+import { agents, goal, mockBackend, openAdvanced } from './backend'
 import type { ApprovalItem, RunDetail, Task } from '../src/types'
 
 const timestamp = '2026-01-20T13:15:12Z'
@@ -19,7 +19,7 @@ const box = (page: Page, name: string) => page.getByRole('textbox', { name, exac
 
 async function openRun(page: Page) {
   await page.goto('/')
-  await button(page, 'Executions').click()
+  await openAdvanced(page, 'Executions')
   await button(page, 'Open run 17').click()
 }
 

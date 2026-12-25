@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test } from '@playwright/test'
-import { mockBackend } from './backend'
+import { mockBackend, openAdvanced } from './backend'
 
 test('a webhook token is visible only on issue, rotation and removal require confirmation', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 810 })
@@ -61,6 +61,6 @@ test('opening Executions fetches runs queued externally since sign-in', async ({
   await page.route('**/api/runs/', route => route.fulfill({ json: [{
     id: 42, goal: 'External delivery', status: 'paused', created_at: new Date().toISOString(), finished_at: null,
   }] }))
-  await page.getByRole('button', { name: 'Executions', exact: true }).click()
+  await openAdvanced(page, 'Executions')
   await expect(page.getByRole('button', { name: 'Open run 42' })).toBeEnabled()
 })

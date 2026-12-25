@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { mockBackend } from './backend'
+import { mockBackend, openAdvanced } from './backend'
 
 async function palette(page: Page) {
   return page.evaluate(() => {
@@ -60,7 +60,7 @@ test('stored-only provider notices stay neutral while unreadable keys and remova
     ok: false, stored_only: true, error: { code: 'stored_only', message: 'Key stored without testing.' },
   } }))
   await page.goto('/')
-  await page.getByRole('navigation').getByRole('button', { name: 'Connectors' }).click()
+  await openAdvanced(page, 'Connectors')
   await page.getByRole('button', { name: 'Test Codex key' }).click()
   const colors = await palette(page)
   const info = page.getByText('Key stored without testing.')

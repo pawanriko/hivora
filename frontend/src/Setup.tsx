@@ -22,30 +22,30 @@ type FreeProvider = {
 }
 const FREE_PROVIDERS: FreeProvider[] = [
   {
-    kind: 'openrouter', label: 'OpenRouter', hint: 'Free models first — best starting point',
+    kind: 'openrouter', label: 'OpenRouter', hint: 'Easiest start — one free key, many free AI models',
     keyUrl: 'https://openrouter.ai/keys', recommended: true,
     steps: [
-      'Open the OpenRouter keys page and sign in (free account, no card needed).',
+      'Click “Get a free OpenRouter key” below and sign in (free account, no card needed).',
       'Click “Create Key”, name it Hivora, and copy the key.',
-      'Paste it below and click Connect — Hivora tests it right away.',
+      'Paste it in the box below and click Connect — we check it works straight away.',
     ],
   },
   {
-    kind: 'gemini', label: 'Gemini', hint: 'Google AI Studio free key',
+    kind: 'gemini', label: 'Gemini', hint: 'Free key from Google AI Studio',
     keyUrl: 'https://aistudio.google.com/apikey',
     steps: [
-      'Open Google AI Studio and sign in with your Google account.',
+      'Click “Get a free Gemini key” below and sign in with your Google account.',
       'Click “Create API key” and copy the key it shows.',
-      'Paste it below and click Connect — Hivora tests it right away.',
+      'Paste it in the box below and click Connect — we check it works straight away.',
     ],
   },
   {
-    kind: 'groq', label: 'Groq', hint: 'Fast free inference',
+    kind: 'groq', label: 'Groq', hint: 'Free key, very fast answers',
     keyUrl: 'https://console.groq.com/keys',
     steps: [
-      'Open the Groq console and sign in (free account, no card needed).',
+      'Click “Get a free Groq key” below and sign in (free account, no card needed).',
       'Click “Create API Key”, name it Hivora, and copy the key.',
-      'Paste it below and click Connect — Hivora tests it right away.',
+      'Paste it in the box below and click Connect — we check it works straight away.',
     ],
   },
 ]
@@ -65,13 +65,13 @@ function TestResult({ result }: { result: ProviderTestResult }) {
   if (result.ok) {
     return <p className="setup-ok" role="status">
       ✓ Key works{result.model ? ' · ' + result.model : ''}
-      {result.latency_ms != null ? ' · ' + result.latency_ms + ' ms' : ''}
+      {result.latency_ms != null ? ' · ' + result.latency_ms + ' ms' : ''} — you are ready for your first task
     </p>
   }
   return <p className="setup-error" role="alert">
-    ✗ {result.error?.message ?? 'Test failed.'}
+    ✗ That key did not work yet. {result.error?.message ?? 'Test failed.'}
     {result.error?.code ? ' (' + result.error.code +
-      (result.error.http_status != null ? ' · HTTP ' + result.error.http_status : '') + ')' : ''}
+      (result.error.http_status != null ? ' · HTTP ' + result.error.http_status : '') + ')' : ''} Check you copied the whole key, then try again.
   </p>
 }
 
@@ -131,7 +131,7 @@ function KeyCard({ kind, label, hint, keyUrl, steps, recommended, connection, st
     {storedOnly && <p className="connect-hint">Stored only — Hivora never uses this key, it just saves it for you.</p>}
     <div className="connect-row">
       <input type="password" value={key} autoComplete="off" spellCheck={false} disabled={disabled}
-        placeholder={connection?.has_key ? 'Paste a new key to replace' : 'Paste API key'}
+        placeholder={connection?.has_key ? 'Paste a new key to replace the old one' : 'Paste your free key here'}
         aria-label={label + ' API key'} onChange={e => setKey(e.target.value)}
         onKeyDown={e => { if (e.key === 'Enter') void save() }} />
       <button type="button" disabled={!key.trim() || busy || disabled} onClick={() => void save()}>
@@ -150,7 +150,9 @@ function KeyCard({ kind, label, hint, keyUrl, steps, recommended, connection, st
   </div>
 }
 
-export function ConnectPanel() {
+export function ConnectPanel({ simple = false, onReadyChange }: {
+  simple?: boolean; onReadyChange?: (ready: boolean) => void
+} = {}) {
   const [connections, setConnections] = useState<ProviderConnection[] | null>(null)
   const [error, setError] = useState('')
   const [showCustom, setShowCustom] = useState(false)
@@ -160,7 +162,11 @@ export function ConnectPanel() {
   const [customResults, setCustomResults] = useState<Record<number, ProviderTestResult>>({})
   const [customBusy, setCustomBusy] = useState<number | null>(null)
   async function reload() {
-    try { setConnections(await api.providerConnections()); setError('') }
+    try {
+      const list = await api.providerConnections()
+      setConnections(list); setError('')
+      onReadyChange?.(list.some(c => FREE_PROVIDERS.some(p => p.kind === c.kind) && c.has_key && !c.key_unreadable))
+    }
     catch (e) { setError(e instanceof Error ? e.message : 'Could not load connections.') }
   }
   useEffect(() => { void reload() }, [])
@@ -184,18 +190,25 @@ export function ConnectPanel() {
   return <div className="connect-panel">
     <h3>Free providers</h3>
     <p className="setup-sub">
-      Hivora is free to use with your own free AI provider key — runs use your
-      key, so add one before your first run. <strong>OpenRouter is the
-      recommended starting point</strong> (one free key, many free models).
-      Keys are encrypted on the server and never shown back in full. A key is
-      tested automatically when saved; use <strong>Test key</strong> anytime after that.
+      A “key” is just a code that lets Hivora use free AI for you.
+      <strong> Start with OpenRouter</strong> — it is the easiest. Your key is
+      locked away safely (encrypted), never shown back in full, and we test
+      it automatically when you connect it.
     </p>
     {loading && !error && <Skeleton label="Loading saved connections" shape="card" />}
-    {!loading && FREE_PROVIDERS.map(p => <KeyCard key={p.kind} {...p} connection={byKind(p.kind)} disabled={loading} onSaved={() => void reload()} />)}
+    {!loading && (simple
+      ? <>
+        <KeyCard {...FREE_PROVIDERS[0]} connection={byKind(FREE_PROVIDERS[0].kind)} disabled={loading} onSaved={() => void reload()} />
+        <details className="connect-more">
+          <summary>Prefer Gemini or Groq instead?</summary>
+          {FREE_PROVIDERS.slice(1).map(p => <KeyCard key={p.kind} {...p} connection={byKind(p.kind)} disabled={loading} onSaved={() => void reload()} />)}
+        </details>
+      </>
+      : FREE_PROVIDERS.map(p => <KeyCard key={p.kind} {...p} connection={byKind(p.kind)} disabled={loading} onSaved={() => void reload()} />))}
 
-    <button type="button" className="setup-ghost" onClick={() => setShowCustom(v => !v)}>
+    {!simple && <button type="button" className="setup-ghost" onClick={() => setShowCustom(v => !v)}>
       <Icon name="plus" size={15} /> Add provider
-    </button>
+    </button>}
     {showCustom && <div className="connect-card">
       <div className="setup-grid">
         <label>Name<input value={custom.name} onChange={e => setCustom({ ...custom, name: e.target.value })} placeholder="My provider" /></label>
@@ -214,7 +227,7 @@ export function ConnectPanel() {
         </button>
       </div>
     </div>}
-    {customs.map(c => <div className="connect-card" key={c.id}>
+    {!simple && customs.map(c => <div className="connect-card" key={c.id}>
       <div className="connect-card-head"><strong>{c.name || 'Custom'}</strong>
         <span className="connect-badge">{c.has_key ? 'Connected · ' + c.key_hint : 'No key'}</span></div>
       <p className="connect-hint">{c.base_url}{c.model ? ' · ' + c.model : ''} · Stored only</p>
@@ -242,9 +255,11 @@ export function ConnectPanel() {
       {customResults[c.id] && <TestResult result={customResults[c.id]} />}
     </div>)}
 
-    <h3>Coding tools</h3>
-    <p className="setup-sub">Stored only — Hivora never uses these keys, it just saves them for you.</p>
-    {!loading && CODING_TOOLS.map(p => <KeyCard key={p.kind} {...p} storedOnly connection={byKind(p.kind)} disabled={loading} onSaved={() => void reload()} />)}
+    {!simple && <>
+      <h3>Coding tools</h3>
+      <p className="setup-sub">Stored only — Hivora never uses these keys, it just saves them for you.</p>
+      {!loading && CODING_TOOLS.map(p => <KeyCard key={p.kind} {...p} storedOnly connection={byKind(p.kind)} disabled={loading} onSaved={() => void reload()} />)}
+    </>}
     {error && <p className="setup-error" role="alert">{error}</p>}
   </div>
 }
@@ -343,6 +358,7 @@ export function ConnectorsPanel() {
 
 /* ---------- Onboarding wizard ---------- */
 const USE_CASES = ['Coding', 'Content', 'Business', 'Study', 'Automation', 'Research']
+const USE_CASE_LABELS: Record<string, string> = { Automation: 'Tasks that run themselves' }
 const WORK_TYPES = ['Student', 'Developer', 'Founder', 'Creator', 'Team', 'Other']
 
 export function OnboardingWizard({ profile, onDone }: {
@@ -359,6 +375,7 @@ export function OnboardingWizard({ profile, onDone }: {
     typeof profile.answers?.goal === 'string' ? profile.answers.goal : '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [hasKey, setHasKey] = useState(false)
 
   async function save(patch: Partial<UserProfile>) {
     setBusy(true); setError('')
@@ -385,36 +402,46 @@ export function OnboardingWizard({ profile, onDone }: {
     <section className="setup-card">
       <div className="setup-brand"><BrandMark /><span>Hivora setup</span>
         <span className="setup-steps">Step {step + 1} of 3</span></div>
+      <ol className="setup-progress" aria-label="Setup progress">
+        {['Your name', 'About you', 'Free AI key'].map((label, i) =>
+          <li key={label} data-state={i < step ? 'done' : i === step ? 'current' : 'todo'}
+            aria-current={i === step ? 'step' : undefined}>
+            <span aria-hidden="true">{i < step ? '✓' : i + 1}</span>{label}
+          </li>)}
+      </ol>
 
       {step === 0 && <>
         <h1>What should we call you?</h1>
-        <p className="setup-sub">Your name or username inside Hivora.</p>
+        <p className="setup-sub">
+          Welcome! Three quick steps and you are in — about a minute in total.
+          First, the name you would like to see inside Hivora. You can change it later.
+        </p>
         <input className="setup-input" value={name} maxLength={80} autoFocus
           placeholder="Your name" aria-label="Your name"
           onChange={e => setName(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter' && name.trim()) setStep(1) }} />
         <div className="setup-actions">
-          <button type="button" className="setup-ghost" onClick={() => setStep(1)}>Skip</button>
+          <button type="button" className="setup-ghost" onClick={() => setStep(1)}>Skip this step</button>
           <button type="button" className="setup-primary" disabled={!name.trim()} onClick={() => setStep(1)}>Continue</button>
         </div>
       </>}
 
       {step === 1 && <>
         <h1>Make Hivora yours</h1>
-        <p className="setup-sub">A few quick answers so the workspace fits how you work. All optional.</p>
-        <p className="setup-label">What will you use Hivora for?</p>
+        <p className="setup-sub">Tap anything that fits — or nothing at all. This only helps us suggest good first tasks. Nothing here is required.</p>
+        <p className="setup-label">What would you like help with?</p>
         <div className="setup-chips">
           {USE_CASES.map(u => <button key={u} type="button" aria-pressed={useCase.includes(u)}
-            data-active={useCase.includes(u)} onClick={() => toggle(u)}>{u}</button>)}
+            data-active={useCase.includes(u)} onClick={() => toggle(u)}>{USE_CASE_LABELS[u] ?? u}</button>)}
         </div>
         <p className="setup-label">You are a…</p>
         <div className="setup-chips">
           {WORK_TYPES.map(w => <button key={w} type="button" aria-pressed={workType === w}
             data-active={workType === w} onClick={() => setWorkType(workType === w ? '' : w)}>{w}</button>)}
         </div>
-        <p className="setup-label">One goal for your agents (optional)</p>
+        <p className="setup-label">One thing you would love help with (optional)</p>
         <input className="setup-input" value={goal} maxLength={200} title={goal}
-          placeholder="e.g. Daily content + coding help" aria-label="Your goal"
+          placeholder="e.g. Easy study notes every day" aria-label="Your goal"
           onChange={e => setGoal(e.target.value)} />
         <div className="setup-actions">
           <button type="button" className="setup-ghost" onClick={() => setStep(0)}>Back</button>
@@ -425,13 +452,18 @@ export function OnboardingWizard({ profile, onDone }: {
       {step === 2 && <>
         <h1>Connect a provider</h1>
         <p className="setup-sub">
-          Hivora is free to use with your own free AI provider key. Add one
-          now — a key is required before your first run, and free keys take
-          about a minute to create. <strong>OpenRouter is recommended</strong> to
-          start; Gemini and Groq work too. You can skip and connect later
-          from Connectors, but runs will not start until a key is connected.
+          Last step. Hivora is free, but your AI helpers need a free key to
+          work — think of it as a free pass you get from OpenRouter, Gemini
+          or Groq. It takes about a minute and needs no card.
+          <strong> Follow the 3 steps on the OpenRouter card below</strong> —
+          that is the only thing you need to do here.
         </p>
-        <div className="setup-scroll"><ConnectPanel /></div>
+        <div className="setup-scroll"><ConnectPanel simple onReadyChange={setHasKey} /></div>
+        <p className={hasKey ? 'setup-ready' : 'setup-sub'} role="status">
+          {hasKey
+            ? '✓ Key connected — tap “Finish setup”, then try your first task, e.g. “Make easy study notes on photosynthesis”.'
+            : 'No key yet? You can still finish and add one later from Connectors — but your first task cannot start until a key is connected.'}
+        </p>
         <div className="setup-actions">
           <button type="button" className="setup-ghost" onClick={() => setStep(1)}>Back</button>
           <button type="button" className="setup-primary" disabled={busy} onClick={() => void finish()}>
@@ -442,7 +474,7 @@ export function OnboardingWizard({ profile, onDone }: {
 
       {error && <p className="setup-error" role="alert">{error}</p>}
       <button type="button" className="setup-skip" disabled={busy} onClick={() => void skipAll()}>
-        Skip setup for now
+        Skip setup — I will do it later
       </button>
     </section>
   </main>
@@ -451,19 +483,19 @@ export function OnboardingWizard({ profile, onDone }: {
 /* ---------- Guided tour ---------- */
 function tourSteps(isOwner: boolean): { view: WorkspaceView; title: string; text: string }[] {
   return [
-    { view: 'chat', title: 'Chat', text: 'Describe the work in plain words — Hivora creates the automation.' },
-    { view: 'automations', title: 'Automations', text: 'Saved workflows you can run now or schedule daily / hourly.' },
+    { view: 'chat', title: 'Chat — start here', text: 'Type what you want done in your own words, e.g. “Make easy study notes on databases”. Hivora sets up the helpers for you.' },
+    { view: 'automations', title: 'Automations', text: 'Tasks you saved so they can run themselves — right now, or automatically every day or week.' },
     {
       view: 'agents', title: 'Agents',
       text: isOwner
-        ? 'Your specialist team. Enable, edit or add agents here.'
-        : 'Your specialist team. Browse the built-in agents here and pick them in a goal or automation.',
+        ? 'Your AI helpers. Each one has a job, like researching or writing. Turn them on or off, edit them, or add new ones here.'
+        : 'Your AI helpers. Each one has a job, like researching or writing. Browse them here and pick helpers when you start a task.',
     },
     {
       view: 'connectors', title: 'Connectors',
-      text: 'Add your free provider key here — you need one before your first run — plus coding tools, plugins and MCP servers.',
+      text: 'Your free AI key lives here — you need one connected before your first task can run. You can change it any time.',
     },
-    { view: 'workflow', title: 'Workflow', text: 'Watch agents work on the canvas, then read the run summary.' },
+    { view: 'workflow', title: 'Workflow', text: 'Watch your helpers work step by step, then read the final result when they finish.' },
   ]
 }
 

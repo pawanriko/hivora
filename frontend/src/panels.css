@@ -289,3 +289,12 @@
 
 .agent-help { color: var(--muted); font-size: 13px; line-height: 1.6; margin: 6px 0 14px; max-width: 720px; }
 .field-hint { color: var(--muted); font-size: 13px; font-weight: 450; line-height: 1.45; }
+
+/* Beginner nav: advanced items nested under More */
+.hp-sidebar nav .hp-advanced { margin-left: 14px; opacity: .92; }
+.hp-sidebar nav .hp-more span:last-child { margin-left: auto; font-size: 11px; color: var(--muted); }
+.hp-sidebar nav button:focus-visible { outline: 2px solid var(--accent, currentColor); outline-offset: 2px; }
+@media (max-width: 720px) {
+  .hp-sidebar nav .hp-advanced { margin-left: 0; }
+  .hp-sidebar nav button { min-height: 40px; }
+}

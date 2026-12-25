@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
-import { agents, goal, mockBackend } from './backend'
+import { agents, goal, mockBackend, openAdvanced } from './backend'
 import type { RunDetail, Task } from '../src/types'
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
@@ -31,7 +31,7 @@ async function execute(page: Page) {
 
 async function openRun(page: Page) {
   await page.goto('/')
-  await button(page, 'Executions').click()
+  await openAdvanced(page, 'Executions')
   await button(page, 'Open run 17').click()
 }
 
@@ -50,7 +50,7 @@ test('provider smoke sends one authenticated fixed-provider diagnostic and repor
     } })
   })
   await page.goto('/')
-  await button(page, 'Providers').click()
+  await openAdvanced(page, 'Providers')
   await page.getByRole('combobox', { name: 'Provider', exact: true }).selectOption('gemini')
   await button(page, 'Test provider').click()
   await expect(button(page, 'Testing…')).toBeDisabled()
@@ -77,7 +77,7 @@ test('provider diagnostic presents exact safe error and does not retry or fall b
     } })
   })
   await page.goto('/')
-  await button(page, 'Providers').click()
+  await openAdvanced(page, 'Providers')
   await button(page, 'Test provider').click()
   const panel = page.getByRole('region', { name: 'Provider check' })
   await expect(panel.getByRole('alert')).toContainText('Connection failed')
@@ -95,7 +95,7 @@ test('a denied diagnostic discards the owner view and does not replay the reques
     return route.fulfill({ status: 403, json: { detail: 'Session expired.' } })
   })
   await page.goto('/')
-  await button(page, 'Providers').click()
+  await openAdvanced(page, 'Providers')
   await button(page, 'Test provider').click()
   await expect(button(page, 'Sign in')).toBeVisible()
   await expect(page.getByRole('region', { name: 'Provider check' })).toHaveCount(0)
@@ -146,7 +146,7 @@ test('live run updates task status and output using cursors, keeps a single subm
   await expect(inspector.locator('dd')).toHaveText(['done', 'groq', '#17', '2', '20', '5', '25'])
   await inspector.getByRole('button', { name: /Output/ }).click()
   await expect(inspector.locator('pre')).toContainText('Completed specialist output')
-  await button(page, 'Executions').click()
+  await openAdvanced(page, 'Executions')
   await expect(page.getByText('Total tokens 150 · Prompt 120 · Completion 30', { exact: true })).toBeVisible()
   expect(writes).toBe(1)
   expect(detailReads).toBe(0)
@@ -189,7 +189,7 @@ test('missing token totals and individual values remain unknown in history and i
   await page.route('**/api/runs/', route => route.fulfill({ json: [partial] }))
   await page.route('**/api/runs/17/', route => route.fulfill({ json: partial }))
   await page.goto('/')
-  await button(page, 'Executions').click()
+  await openAdvanced(page, 'Executions')
   await expect(page.getByText('Total tokens not reported · Prompt 120 · Completion not reported')).toBeVisible()
   await button(page, 'Open run 17').click()
   const inspector = page.getByRole('complementary', { name: 'Node inspector' })
@@ -214,7 +214,7 @@ test('audit pagination uses newest-first API slices, expands details and refresh
     return route.fulfill({ json: entries.slice(offset, offset + 50) })
   })
   await page.goto('/')
-  await button(page, 'Audit').click()
+  await openAdvanced(page, 'Audit')
   const log = page.getByRole('region', { name: 'Audit log' })
   await expect(log.locator('summary')).toHaveCount(50)
   await expect(log.locator('summary').first()).toContainText('#51')

@@ -76,3 +76,12 @@ export async function mockBackend(page: Page) {
   })
   return posts
 }
+
+/** Advanced destinations live under the sidebar "More" toggle (beginner nav). */
+export async function openAdvanced(page: Page, name: string) {
+  const target = page.getByRole('button', { name, exact: true })
+  if (!(await target.isVisible().catch(() => false))) {
+    await page.getByRole('button', { name: 'More options', exact: true }).click()
+  }
+  await target.click()
+}

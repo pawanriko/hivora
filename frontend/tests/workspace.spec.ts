@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
-import { goal, mockBackend } from './backend'
+import { goal, mockBackend, openAdvanced } from './backend'
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 const input = (page: Page) => page.getByRole('textbox', { name: 'Goal' })
@@ -8,7 +8,7 @@ const execute = (page: Page) => button(page, 'Execute Workflow')
 
 async function openSavedRun(page: Page) {
   await page.goto('/')
-  await button(page, 'Executions').click()
+  await openAdvanced(page, 'Executions')
   await page.getByRole('button', { name: 'Open run 17', exact: true }).click()
   await expect(button(page, 'Approve')).toBeVisible()
 }
@@ -112,7 +112,7 @@ test('invalid run detail cannot create an approval from another run', async ({ p
     approvals: [{ id: 5, run: 99, status: 'pending', created_at: '2026-01-01T00:00:00Z', action: 'Deploy' }],
   } }))
   await page.goto('/')
-  await button(page, 'Executions').click()
+  await openAdvanced(page, 'Executions')
   await page.getByRole('button', { name: 'Open run 17', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('Unexpected API response')
   await expect(button(page, 'Approve')).toBeHidden()

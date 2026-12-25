@@ -1,12 +1,24 @@
-"""Chat agent that creates and edits automations from plain instructions.
+"""Chat that answers questions and creates/edits automations.
 
-One authenticated, per-user endpoint. When a free provider key is configured the
-instruction is parsed by the existing Groq -> Gemini -> OpenRouter chain
-(``core.llm.chat``); otherwise a deterministic local parser handles clear
-English/Hinglish instructions. Either way the result goes through
-``AutomationSerializer`` validation, so paid models, unknown agent steps
-and credential-looking text are rejected exactly as on the Automations
-page. The response always says which mode produced it.
+One authenticated, per-user endpoint with two kinds of reply, told apart by
+the ``kind`` field:
+
+- ``kind="answer"``: a plain question or small one-off task ("explain X",
+  "summarize this", "give me ideas") is answered directly through the
+  existing Groq -> Gemini -> OpenRouter chain (``core.llm.chat``). Nothing
+  is created or scheduled. ``action`` stays ``"clarify"`` for wire
+  compatibility with clients that only know created/updated/clarify.
+- ``kind="automation"``: an instruction to create or edit an automation.
+  When a free provider key is configured the instruction is parsed by the
+  same provider chain; otherwise a deterministic local parser handles clear
+  English/Hinglish instructions. Either way the result goes through
+  ``AutomationSerializer`` validation, so paid models, unknown agent steps
+  and credential-looking text are rejected exactly as on the Automations
+  page.
+
+The response always says which mode produced it. Ambiguous task
+descriptions keep the historical automation behaviour; only clear
+questions and one-off tasks are answered directly.
 """
 
 import json
@@ -18,19 +30,19 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from . import llm
+from . import kai, llm
 from .audit import record_automation
 from .llm import PROVIDER_KEY_REQUIRED_MESSAGE, clean_text
-from .models import Agent, Automation
+from .models import Agent, Automation, Run
 from .provider_keys import (
     any_provider_configured,
     env_keys_allowed,
     profile_context,
     saved_credentials,
 )
-from .queue import ProviderKeyRequired, next_run_time
-from .serializers import _CREDENTIAL, AutomationSerializer
-from .views import PostUserRateThrottle, user_scope
+from .queue import AgentsUnavailable, ProviderKeyRequired, UnsafeGoal, enqueue_run, next_run_time
+from .serializers import _CREDENTIAL, AutomationSerializer, RunDetailSerializer
+from .views import PostUserRateThrottle, detailed_runs, kai_quota_response, user_scope
 
 MAX_MESSAGE_CHARS = 4000
 _PROVIDER_KEYS = ("GROQ_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY")
@@ -264,6 +276,9 @@ def _local_spec(message, automation, agents):
     if goal_match and len(goal_match.group(1).split()) >= 2:
         goal = goal_match.group(1).strip()
     run_time = _extract_run_time(message)
+    # A scheduled website/app build runs through Kai Builder.
+    if not mentioned and _is_build_request(message):
+        mentioned = [kai.KAI_SLUG]
     fields = {
         "name": name or _derive_name(goal),
         "goal": goal[:4000],
@@ -295,6 +310,7 @@ Rules:
 - If an existing automation is given, action is "update" and only include fields that change; steps, when present, is the full new ordered list.
 - If no existing automation is given, action is "create" and name, goal, trigger, enabled must be set (steps may be [] to let the Orchestrator plan).
 - steps may only contain slugs from the provided agent list, never "orchestrator", each at most once, max 7.
+- A scheduled website or small-app build uses steps ["kai-builder"] (Kai Builder builds the real single-file HTML site).
 - model must be "", "groq", "gemini", "openrouter", or an allowlisted free model ID. Never a paid model.
 - run_time is the Asia/Kolkata time of day for daily/weekly triggers ("roz subah 9 baje" -> trigger daily, run_time "09:00"; "raat 10 baje" -> "22:00"), else null.
 - If the instruction is unclear or missing the actual work, action is "clarify", reply asks one clear question, and all other fields are null.
@@ -390,12 +406,286 @@ def _clarify_reply(automation):
         )
     return (
         "What should the automation do? Try “Create weekly study notes "
-        "with Exam Coach”."
+        "with Exam Coach” — or ask me a question, like “Explain SQL joins "
+        "in simple words”."
     )
 
 
+_CAPABILITY = re.compile(
+    r"\b(what can you do|what do you do|kya kar sakte ho|"
+    r"tum kya kar sakte|how (do i|to) use (this|hivora|chat)|"
+    r"how does (this|hivora) work)\b"
+)
+_QUESTION_START = re.compile(
+    r"^(what|why|how|when|where|who|whom|whose|which|is|are|am|do|does|did|"
+    r"can|could|should|would|will|kya|kaise|kyun|kyu|kab|kahan|kaun|"
+    r"kitna|kitni|kitne)\b"
+)
+# One-off tasks a beginner asks for right now, not on a schedule.
+_DIRECT_TASK = re.compile(
+    r"^(please\s+)?(explain|summarize|summarise|give me|list|brainstorm|"
+    r"suggest|write|draft|translate|rewrite|rephrase|compare|define|"
+    r"describe|tell me|show me|help me understand|samjhao|batao|bataiye|"
+    r"likho)\b"
+    r"|\b(ideas? for|ke ideas|ideas do|difference between|meaning of|"
+    r"examples? of|in simple words|samjhao|batao|ka matlab|"
+    r"fix (this|my|the) (sentence|grammar|code|error|bug))\b"
+)
+_EDIT_VERB = re.compile(
+    r"\b(rename|disable|enable|band karo|band kar do|chalu karo|"
+    r"chalu kar do|hatao|hata do|naam badal|goal badal|kaam badal|"
+    r"add karo|add kar do|remove karo)\b"
+)
+
+
+def _is_direct_question(message, automation):
+    """True for a question/small one-off task to answer in chat.
+
+    Automation intent wins ties: a schedule word, the word "automation",
+    or an edit verb aimed at the selected automation keeps the historical
+    create/edit flow, even when phrased as a question ("Can you make it
+    weekly?"). Anything ambiguous also stays an automation.
+    """
+    low = " ".join(message.lower().split())
+    if _CAPABILITY.search(low):
+        return True
+    # "Summarize this: <pasted text>" is about the text, whatever it says.
+    if re.match(
+        r"^(please\s+)?(summarize|summarise|rewrite|rephrase|translate)\b"
+        r"[^.!?]{0,30}\b(this|following|below|yeh|ye)\b",
+        low,
+    ):
+        return True
+    # How/what/why questions about Hivora itself get an explanation, while
+    # "Can you create an automation...?" below still creates one.
+    if re.match(r"^(what|why|how)\b", low) and re.search(
+        r"\b(automations?|hivora|templates?|crews?|agents?)\b", low
+    ):
+        return True
+    if re.search(r"\bautomations?\b", low):
+        return False
+    triggers = _detect_trigger(message)
+    if automation is not None and (
+        triggers
+        or _EDIT_VERB.search(low)
+        or re.search(r"\b(add|remove)\b", low)
+        or _extract_name(message)
+        or _extract_goal_change(message)
+    ):
+        # A pure question about the selected automation is answered, not
+        # treated as an edit ("What does weekly mean for this?").
+        if _QUESTION_START.match(low) and not re.search(
+            r"\b(make|change|set|rename|disable|enable|add|remove|band|"
+            r"chalu|badal)\b",
+            low,
+        ):
+            return True
+        return False
+    if _EDIT_VERB.search(low):
+        return False  # Edit with no target: clarify, as before.
+    if triggers:
+        # "Give me 5 daily habits" / "Explain daily vs weekly" ask for an
+        # answer now; "Summarize my notes daily" sets up recurring work.
+        if (
+            _QUESTION_START.match(low)
+            or re.match(
+                r"^(please\s+)?(explain|give me|list|suggest|tell me)\b", low
+            )
+        ) and not re.search(
+            r"\b(create|make|banao|bana do|set up|schedule)\b", low
+        ):
+            return True
+        return False
+    if _extract_run_time(message) and re.search(
+        r"\b(banao|create|make|chalao|run|send|bhejo|report|summary|notes)\b",
+        low,
+    ):
+        return False
+    if low.rstrip(" .!").endswith("?"):
+        return True
+    if _QUESTION_START.match(low):
+        return True
+    return bool(_DIRECT_TASK.search(low))
+
+
+_BUILD_VERB = re.compile(
+    r"\b(build|create|make|develop|design|banao|bana\s+do|bana\s+de|banado|"
+    r"banaye|bana|chahiye)\b"
+)
+_BUILD_NOUN = re.compile(
+    r"\b(websites?|web\s*sites?|web\s*pages?|webpages?|landing\s+pages?|sites?|"
+    r"web\s*apps?|apps?|portfolios?|calculators?|games?|dashboards?|"
+    r"storefronts?|online\s+stores?)\b"
+)
+_BUILD_QUESTION = re.compile(
+    r"^(how|what|why|kaise|kyun|kyu)\b"
+    r"|\b(explain|samjhao|difference|meaning of)\b"
+)
+
+
+def _is_build_request(message):
+    """A website/small-app build ask, English or Hinglish."""
+    low = " ".join(message.lower().split())
+    if _BUILD_QUESTION.search(low):
+        return False
+    if re.search(r"\bkai(?:\s+builder|-builder)?\b", low) and _BUILD_VERB.search(low):
+        return True
+    return bool(_BUILD_VERB.search(low) and _BUILD_NOUN.search(low))
+
+
+def _is_direct_build(message, automation):
+    """Build now with Kai Builder: build verb, no schedule, no automation.
+
+    "Ek website banao mere cafe ke liye" -> direct Kai run.
+    "Roz ek website banao" / "daily website automation banao" -> the
+    automation flow below (with a kai-builder step).
+    """
+    if automation is not None:
+        return False
+    low = " ".join(message.lower().split())
+    if re.search(r"\bautomations?\b", low) or _EDIT_VERB.search(low):
+        return False
+    if _detect_trigger(message) or _extract_run_time(message):
+        return False
+    return _is_build_request(message)
+
+
+def _direct_build_response(message, user, idempotency_key):
+    """Enqueue a Kai-only run and return it in the ``run`` field."""
+    key = f"kai:{idempotency_key}" if idempotency_key else None
+    try:
+        with transaction.atomic():
+            run = enqueue_run(
+                message, user=user, steps=[kai.KAI_SLUG], idempotency_key=key
+            )
+            data = RunDetailSerializer(detailed_runs().get(pk=run.pk)).data
+    except kai.KaiQuotaExceeded as exc:
+        return kai_quota_response(exc)
+    except AgentsUnavailable as exc:
+        return Response(
+            {"detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE
+        )
+    except UnsafeGoal as exc:
+        return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    except IntegrityError:
+        # A concurrent retry won the idempotency race; return its run.
+        run = Run.objects.filter(user=user, idempotency_key=key).first()
+        if run is None:
+            raise
+        data = RunDetailSerializer(detailed_runs().get(pk=run.pk)).data
+    return Response(
+        {
+            "reply": (
+                "Kai Builder is building your website now — powered by "
+                f"Kai AI ({kai.KAI_PUBLIC_URL}). Open the run to watch "
+                "progress and preview the result."
+            ),
+            "mode": "local-parser",
+            "provider": None,
+            "model": None,
+            "action": "created",
+            "kind": "run",
+            "automation": None,
+            "run": data,
+            "changes": ["steps: kai-builder"],
+        },
+        status=status.HTTP_201_CREATED,
+    )
+
+
+_ANSWER_SYSTEM = """You are Hivora's helpful assistant, answering in chat.
+Reply directly in plain, beginner-friendly language: short paragraphs or a
+short bullet list. Match the user's language style (English or Hinglish);
+keep technical terms in English. If the user pasted text to summarize,
+rewrite or translate, work only on that text. Never claim you created,
+scheduled, ran or changed anything, and never ask for API keys or other
+credentials. If the request would work better as recurring work, end with
+one line saying they can ask you to create a daily or weekly automation
+for it."""
+
+_CAPABILITY_REPLY = (
+    "I can do four things here:\n"
+    "1. Answer a question — try “Explain database normalization in simple words”.\n"
+    "2. Do a small task now — try “Give me 5 ideas for a final-year project” "
+    "or paste text after “Summarize this:”.\n"
+    "3. Build a website or small app now with Kai Builder (powered by "
+    "Kai AI) — try “Ek website banao mere cafe ke liye”.\n"
+    "4. Create or edit an automation that runs on a schedule — try "
+    "“Create daily study notes at 9 am” or “Roz ek fresh website banao”.\n"
+    "You can also start from a ready-made template below the chat."
+)
+
+
+def _answer_response(message, automation, user):
+    """Direct answer payload; creates and schedules nothing."""
+    base = {
+        # Older clients only accept created/updated/clarify in `action`;
+        # `kind` is the field that says this is an answer, not a question back.
+        "action": "clarify",
+        "kind": "answer",
+        "automation": (
+            AutomationSerializer(automation).data if automation else None
+        ),
+        "changes": [],
+    }
+    if _CAPABILITY.search(" ".join(message.lower().split())):
+        return Response({
+            **base, "reply": _CAPABILITY_REPLY, "mode": "local-parser",
+            "provider": None, "model": None,
+        })
+    if not _provider_configured(user):
+        return Response({
+            **base,
+            "reply": (
+                "I can answer that right here, but no AI provider key is "
+                "connected yet. " + PROVIDER_KEY_REQUIRED_MESSAGE + " "
+                "Meanwhile you can still create an automation in this chat "
+                "(for example, “Create daily study notes at 9 am”) or start "
+                "from a template below."
+            ),
+            "mode": "local-parser", "provider": None, "model": None,
+            "code": ProviderKeyRequired.code,
+        })
+    prompt = message
+    if automation is not None:
+        prompt = (
+            "The user has this automation selected (context only; do not "
+            f"edit it): name “{automation.name}”, goal “{automation.goal}”, "
+            f"trigger {automation.trigger}, steps "
+            f"{', '.join(automation.steps or []) or 'orchestrator plans'}.\n\n"
+            f"User: {message}"
+        )
+    system = _ANSWER_SYSTEM
+    profile = profile_context(user)
+    if profile:
+        system += "\n" + profile
+    try:
+        result = llm.chat(
+            system, prompt, credentials=saved_credentials(user),
+            allow_env_keys=env_keys_allowed(user),
+        )
+    except (llm.LLMError, ValueError, TypeError):
+        return Response({
+            **base,
+            "reply": (
+                "I could not get an answer just now — the AI provider did "
+                "not respond. Please try again in a moment, or ask me to "
+                "create an automation instead (for example, “Create daily "
+                "study notes at 9 am”)."
+            ),
+            "mode": "local-parser", "provider": None, "model": None,
+        })
+    answer = clean_text(result.text).strip()[:8000]
+    if not answer:
+        answer = "I did not get a usable answer. Please try rephrasing."
+    return Response({
+        **base, "reply": answer, "mode": "provider",
+        "provider": result.provider, "model": result.model,
+    })
+
+
 class AutomationChat(APIView):
-    """POST {message, automation_id?} -> create/edit/clarify, labeled by mode."""
+    """POST {message, automation_id?} -> answer, or create/edit/clarify."""
 
     throttle_classes = (PostUserRateThrottle,)
     throttle_scope = "automation_chat"
@@ -448,7 +738,7 @@ class AutomationChat(APIView):
                 return Response({
                     "reply": f"“{existing.name}” already exists. No duplicate was created.",
                     "mode": "local-parser", "provider": None, "model": None,
-                    "action": "created",
+                    "action": "created", "kind": "automation",
                     "automation": AutomationSerializer(existing).data,
                     "changes": [],
                 })
@@ -464,6 +754,16 @@ class AutomationChat(APIView):
                 Automation.objects.filter(user_scope(request.user)),
                 pk=automation_id,
             )
+
+        # A direct website/app build (no schedule) runs now with Kai
+        # Builder; a scheduled build becomes an automation below.
+        if _is_direct_build(message, automation):
+            return _direct_build_response(message, request.user, idempotency_key)
+
+        # Questions and small one-off tasks are answered in chat; only
+        # automation instructions reach the create/edit flow below.
+        if _is_direct_question(message, automation):
+            return _answer_response(message, automation, request.user)
 
         agents = _agents(request.user)
         mode, provider, model, note = "local-parser", None, None, ""
@@ -490,6 +790,7 @@ class AutomationChat(APIView):
                     "provider": provider,
                     "model": model,
                     "action": "clarify",
+                    "kind": "automation",
                     "automation": (
                         AutomationSerializer(automation).data if automation else None
                     ),
@@ -500,13 +801,19 @@ class AutomationChat(APIView):
         # model="auto" means the default provider chain, stored blank.
         if isinstance(fields.get("model"), str) and fields["model"].strip().lower() == "auto":
             fields["model"] = ""
+        # A scheduled website/app build runs through Kai Builder even if
+        # the provider left the steps to the Orchestrator.
+        if action == "create" and not fields.get("steps") and _is_build_request(message):
+            fields["steps"] = [kai.KAI_SLUG]
         # Without a usable key an enabled automation can only fail, so
         # create/keep it disabled and say so in the reply and warning.
+        # Kai-only automations are exempt: Kai uses its own service keys.
         warning = None
         wants_enabled = fields.get(
             "enabled", automation.enabled if automation else True
         )
-        if wants_enabled and not _provider_configured(request.user):
+        steps = fields.get("steps", automation.steps if automation else [])
+        if wants_enabled and not kai.is_kai_only(steps) and not _provider_configured(request.user):
             fields["enabled"] = False
             warning = (
                 "Saved disabled because no provider key is connected. "
@@ -569,6 +876,7 @@ class AutomationChat(APIView):
             "provider": provider,
             "model": model,
             "action": "created" if action == "create" else "updated",
+            "kind": "automation",
             "automation": AutomationSerializer(saved).data,
             "changes": changes,
         }

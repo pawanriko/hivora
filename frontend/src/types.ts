@@ -44,7 +44,7 @@ export type Session = {
   | { authenticated: false; username: null }
 )
 
-export type WorkspaceView = 'workflow' | 'chat' | 'automations' | 'executions' | 'agents' | 'providers' | 'connectors' | 'audit'
+export type WorkspaceView = 'workflow' | 'chat' | 'templates' | 'automations' | 'executions' | 'agents' | 'providers' | 'connectors' | 'audit'
 export interface Usage {
   estimated_cost_usd?: string | null
   prompt_tokens?: number | null

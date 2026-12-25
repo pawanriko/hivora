@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { agents, goal, mockBackend } from './backend'
+import { agents, goal, mockBackend, openAdvanced } from './backend'
 import type { ManagedAgent } from '../src/types'
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
@@ -13,7 +13,7 @@ test('search and status filters reach the server together', async ({ page }) => 
     return route.fulfill({ json: matches ? [{ ...row, id: 42, goal: 'ER & SQL', status: 'failed' }] : [row] })
   })
   await page.goto('/')
-  await button(page, 'Executions').click()
+  await openAdvanced(page, 'Executions')
   await page.getByLabel('Search executions').fill('ER & SQL')
   await page.getByLabel('Status filter').selectOption('failed')
   await expect(button(page, 'Open run 42')).toBeVisible()
@@ -33,7 +33,7 @@ test('terminal runs require confirmation and active runs cannot be deleted', asy
     return route.fulfill({ json: deletions.length ? [active] : [active, row] })
   })
   await page.goto('/')
-  await button(page, 'Executions').click()
+  await openAdvanced(page, 'Executions')
   await expect(button(page, 'Delete 18')).toBeDisabled()
   await button(page, 'Delete 17').click()
   await button(page, 'Cancel').click()
@@ -55,7 +55,7 @@ test('rerun submits one empty request and opens the new execution', async ({ pag
     } })
   })
   await page.goto('/')
-  await button(page, 'Executions').click()
+  await openAdvanced(page, 'Executions')
   await button(page, 'Rerun 17').click()
   await expect(page.getByRole('textbox', { name: 'Goal' })).toHaveValue(goal)
   await expect(page.getByText('A separate fresh result.')).toBeVisible()
@@ -77,7 +77,7 @@ test('agent creation generates a slug and editing preserves agent identity', asy
     return route.fulfill({ status: method === 'POST' ? 201 : 200, json: roster[8] })
   })
   await page.goto('/')
-  await button(page, 'Agents').click()
+  await openAdvanced(page, 'Agents')
   await button(page, 'New agent').click()
   await page.getByLabel('Name', { exact: true }).fill('Audio Editor')
   await expect(page.getByLabel('Slug')).toHaveValue('audio-editor')
@@ -115,7 +115,7 @@ test('changing a flag never writes a redacted prompt back to the server', async 
     return route.fulfill({ json: roster[0] })
   })
   await page.goto('/')
-  await button(page, 'Agents').click()
+  await openAdvanced(page, 'Agents')
   await expect(page.getByLabel('System prompt')).toHaveValue('[REDACTED]')
   await page.getByLabel('Enabled').uncheck()
   await button(page, 'Save agent').click()

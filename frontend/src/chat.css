@@ -86,3 +86,28 @@
 }
 
 .chat-empty { color: var(--muted); font-size: 13px; line-height: 1.6; margin: 0; }
+
+/* Questions, small tasks, automations and templates in one chat. */
+.chat-typing { display: grid; gap: 6px; min-width: min(280px, 70vw); }
+.chat-kind {
+  justify-self: start; font-size: 12px; font-weight: 700; padding: 3px 8px;
+  border-radius: 999px; background: var(--surface-3); color: var(--muted);
+}
+.chat-kind[data-kind="answer"] { background: var(--accent-soft); color: var(--accent); }
+.chat-meta { grid-template-columns: auto auto; justify-content: start; align-items: center; }
+.chat-meta ul { grid-column: 1 / -1; }
+.chat-answer-actions { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
+.chat-answer-actions button {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 32px;
+  padding: 5px 11px; font-size: 13px; font-weight: 600;
+  border: 1px solid var(--border); border-radius: 8px;
+  background: var(--surface); color: var(--text);
+}
+.chat-answer-actions button:hover:not(:disabled) { border-color: var(--accent); }
+.chat-answer-actions button:disabled { opacity: .55; }
+.chat-suggestion-group { display: grid; gap: 6px; }
+.chat-suggestion-group > span {
+  font-size: 12px; font-weight: 700; letter-spacing: .02em;
+  text-transform: uppercase; color: var(--muted);
+}
+.chat-hint { margin: 0; font-size: 13px; color: var(--accent); }

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { mockBackend } from './backend'
+import { mockBackend, openAdvanced } from './backend'
 
 const connection = {
   id: 5, kind: 'openrouter', name: '', base_url: '', model: '',
@@ -29,7 +29,7 @@ test('saving a provider key auto-tests it and Test key button stays beside it', 
   })
   await page.goto('/')
   await expect(page.locator('[data-node="orchestrator"]')).toBeVisible({ timeout: 8000 })
-  await page.getByRole('button', { name: 'Connectors', exact: true }).click()
+  await openAdvanced(page, 'Connectors')
   await page.getByLabel('OpenRouter API key').fill('sk-or-test-key-12345')
   await page.getByRole('button', { name: 'Connect', exact: true }).first().click()
   // Auto-test result appears without another click.
@@ -56,7 +56,7 @@ test('failed key test shows the exact reason inline', async ({ page }) => {
     } }))
   await page.goto('/')
   await expect(page.locator('[data-node="orchestrator"]')).toBeVisible({ timeout: 8000 })
-  await page.getByRole('button', { name: 'Connectors', exact: true }).click()
+  await openAdvanced(page, 'Connectors')
   await page.getByRole('button', { name: 'Test OpenRouter key' }).click()
   await expect(page.getByText(/HTTP 401 \(authentication · HTTP 401\)/)).toBeVisible()
 })

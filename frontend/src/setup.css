@@ -131,3 +131,34 @@
   .connect-row input:not(:only-child) { flex-basis: 100%; }
   .connect-row button { flex: 1; padding-inline: 10px; }
 }
+
+/* First-run guidance */
+.setup-progress {
+  list-style: none; display: flex; gap: 6px; margin: 18px 0 2px; padding: 0;
+}
+.setup-progress li {
+  flex: 1; display: flex; align-items: center; gap: 7px;
+  font-size: 12px; font-weight: 550; color: var(--muted);
+  padding-top: 10px; border-top: 3px solid var(--border);
+}
+.setup-progress li span {
+  display: grid; place-items: center; width: 20px; height: 20px; flex: none;
+  border-radius: 50%; border: 1px solid var(--border); font-size: 11px;
+}
+.setup-progress li[data-state="current"] { color: var(--text); border-top-color: var(--accent); }
+.setup-progress li[data-state="current"] span { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.setup-progress li[data-state="done"] { color: var(--accent); border-top-color: var(--accent); }
+.setup-progress li[data-state="done"] span { background: var(--accent-soft); border-color: var(--accent); }
+.setup-ready {
+  margin: 14px 0 0; padding: 12px 14px; border-radius: 10px; font-size: 13px; line-height: 1.55;
+  background: var(--accent-soft); color: var(--text);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+.connect-more { margin: 6px 0 2px; }
+.connect-more summary {
+  cursor: pointer; padding: 10px 4px; font-size: 13px; font-weight: 600; color: var(--accent);
+}
+@media (max-width: 480px) {
+  .setup-progress li { font-size: 11px; gap: 5px; }
+  .setup-actions .setup-primary { flex: 1; }
+}
