@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { api, ApiError, sessionExpired } from './api'
 import { BrandMark } from './Icon'
 import { Splash } from './Setup'
@@ -8,6 +8,7 @@ interface Account {
   username: string
   isOwner: boolean
   loggingOut: boolean
+  regenerate: () => Promise<void>
   logout: () => Promise<void>
 }
 
@@ -55,10 +56,25 @@ function GitHubMark() {
   </svg>
 }
 
+function SaveCode({ code, done }: { code: string; done: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => { dialog.current?.showModal() }, [])
+  return <dialog ref={dialog} className="auth-card recovery" aria-labelledby="save-title"
+    onCancel={event => event.preventDefault()}>
+    <h1 id="save-title">Save your recovery code now</h1>
+    <p>This code is shown only once. Save it in a password manager. Anyone with it and your username can reset your password.</p>
+    <code>{code}</code>
+    <p>Any previous code has expired. If you lose both your password and this code, you cannot recover your account.</p>
+    <button type="button" onClick={done}>I’ve saved my code</button>
+  </dialog>
+}
+
 export function AuthGate({ children }: { children: ReactNode }) {
   const [gate, setGate] = useState<Gate>({ state: 'checking' })
   const [pending, setPending] = useState(false)
-  const [mode, setMode] = useState<'signin' | 'signup'>('signin')
+  const [mode, setMode] = useState<'signin' | 'signup' | 'recover'>('signin')
+  const [code, setCode] = useState('')
+  const recovering = mode === 'recover'
   const [logoutError, setLogoutError] = useState('')
   const [check, setCheck] = useState<{ reason: CheckReason }>({ reason: 'initial' })
   // Splash only on first load of this browser session, not every reload.
@@ -74,6 +90,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   }, [splash])
 
   function recheck(reason: CheckReason) {
+    setCode('')
     setGate({ state: 'checking' })
     setLogoutError('')
     setCheck({ reason })
@@ -117,17 +134,38 @@ export function AuthGate({ children }: { children: ReactNode }) {
     try {
       const username = String(form.get('username')).trim()
       const password = String(form.get('password'))
-      if (mode === 'signup' && password !== String(form.get('confirm'))) {
+      if (mode !== 'signin' && password !== String(form.get('confirm'))) {
         setGate(current => ({ state: 'login', message: 'Passwords do not match.', oauth: current.state === 'login' ? current.oauth : undefined }))
+        return
+      }
+      if (recovering) {
+        setCode(await api.recover(username, String(form.get('code')).trim(), password, String(form.get('confirm'))))
+        setMode('signin')
+        setGate({ state: 'login', message: 'Password updated. Sign in with your new password.', oauth: gate.state === 'login' ? gate.oauth : undefined })
         return
       }
       const session = mode === 'signup'
         ? await api.signup(username, password)
         : await api.login(username, password)
+      if (session.code) setCode(session.code)
+      setMode('signin')
       if (session.authenticated) setGate({ state: 'signed-in', username: session.username, isOwner: session.is_owner })
     } catch (error) {
       if (error instanceof ApiError && error.status === 403) recheck('expired')
       else setGate(current => ({ state: 'login', message: describe(error), oauth: current.state === 'login' ? current.oauth : undefined }))
+    } finally {
+      setPending(false)
+    }
+  }
+
+  async function regenerate() {
+    if (pending || !window.confirm('Generate a new recovery code? Your previous code will stop working immediately.')) return
+    setPending(true)
+    setLogoutError('')
+    try {
+      setCode(await api.regenerate())
+    } catch (error) {
+      setLogoutError(describe(error))
     } finally {
       setPending(false)
     }
@@ -150,8 +188,10 @@ export function AuthGate({ children }: { children: ReactNode }) {
   }
 
   if (splash) return <Splash />
+  const notice = code && <SaveCode code={code} done={() => setCode('')} />
   if (gate.state === 'signed-in') {
-    return <AuthContext.Provider value={{ username: gate.username, isOwner: gate.isOwner, loggingOut: pending, logout }}>
+    return <AuthContext.Provider value={{ username: gate.username, isOwner: gate.isOwner, loggingOut: pending, logout, regenerate }}>
+      {notice}
       {logoutError && <div className="auth-warning" role="alert">
         {logoutError}
         <button type="button" onClick={() => setLogoutError('')}>Dismiss</button>
@@ -161,6 +201,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   }
 
   return <main className="auth-page">
+    {notice}
     <section className="auth-card" aria-label="Hivora sign in">
       <div className="auth-brand"><BrandMark /> Hivora</div>
       {gate.state === 'checking' && <p role="status">Checking your session…</p>}
@@ -169,7 +210,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
         <button type="button" onClick={() => recheck(check.reason)}>Retry</button>
       </>}
       {gate.state === 'login' && <>
-        <h1>{mode === 'signup' ? 'Create your workspace' : 'Sign in to your workspace'}</h1>
+        <h1>{recovering ? 'Reset your password' : mode === 'signup' ? 'Create your workspace' : 'Sign in to your workspace'}</h1>
+        {!recovering && <>
         <div className="oauth-buttons">
           <a className="oauth-button" href="/api/auth/oauth/google/start/"
             aria-disabled={!gate.oauth?.google}
@@ -185,20 +227,24 @@ export function AuthGate({ children }: { children: ReactNode }) {
             <p className="oauth-note">Google/GitHub sign-in is for the workspace owner and turns on once its keys are set on the server. Everyone else can create an account below.</p>}
         </div>
         <div className="auth-divider" aria-hidden="true"><span>or</span></div>
-        <form method="post" onSubmit={login}>
+        </>}
+        <form key={mode} method="post" onSubmit={login}>
           <label>Username
             <input name="username" autoComplete="username" required disabled={pending}
               minLength={mode === 'signup' ? 3 : undefined}
               maxLength={mode === 'signup' ? 30 : undefined}
-              pattern={mode === 'signup' ? '[A-Za-z0-9][A-Za-z0-9._-]{2,29}' : undefined}
+              pattern={mode === 'signup' ? '[A-Za-z0-9][A-Za-z0-9._\\-]{2,29}' : undefined}
               title={mode === 'signup' ? '3–30 characters: letters, numbers, dot, dash or underscore, starting with a letter or number.' : undefined} />
           </label>
-          <label>Password
+          {recovering && <label>Recovery code
+            <input name="code" autoComplete="off" spellCheck={false} required disabled={pending} />
+          </label>}
+          <label>{recovering ? 'New password' : 'Password'}
             <input name="password" type="password" required disabled={pending}
-              autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
-              minLength={mode === 'signup' ? 8 : undefined} />
+              autoComplete={mode !== 'signin' ? 'new-password' : 'current-password'}
+              minLength={mode !== 'signin' ? 8 : undefined} />
           </label>
-          {mode === 'signup' && <>
+          {mode !== 'signin' && <>
             <label>Confirm password
               <input name="confirm" type="password" autoComplete="new-password" required disabled={pending} />
             </label>
@@ -206,20 +252,26 @@ export function AuthGate({ children }: { children: ReactNode }) {
           </>}
           {gate.message && <p role="alert">{gate.message}</p>}
           <button type="submit" disabled={pending}>
-            {pending
+            {recovering ? (pending ? 'Resetting…' : 'Reset password') : pending
               ? (mode === 'signup' ? 'Creating account…' : 'Signing in…')
               : (mode === 'signup' ? 'Create account' : 'Sign in')}
           </button>
         </form>
+        {mode === 'signin' && <p className="auth-switch">
+          <button type="button" className="auth-switch-button" disabled={pending}
+            onClick={() => { setMode('recover'); setGate({ state: 'login', oauth: gate.oauth }) }}>
+            Forgot password?
+          </button>
+        </p>}
         <p className="auth-switch">
-          {mode === 'signup' ? 'Already have an account? ' : 'New to Hivora? '}
+          {recovering ? '' : mode === 'signup' ? 'Already have an account? ' : 'New to Hivora? '}
           <button type="button" className="auth-switch-button" disabled={pending}
             onClick={() => {
-              setMode(mode === 'signup' ? 'signin' : 'signup')
+              setMode(mode !== 'signin' ? 'signin' : 'signup')
               setGate(current => current.state === 'login'
                 ? { state: 'login', oauth: current.oauth } : current)
             }}>
-            {mode === 'signup' ? 'Sign in' : 'Create account'}
+            {mode !== 'signin' ? 'Sign in' : 'Create account'}
           </button>
         </p>
       </>}
