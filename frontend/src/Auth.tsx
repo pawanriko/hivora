@@ -176,8 +176,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
     setPending(true)
     setLogoutError('')
     try {
-      await api.logout()
-      setGate({ state: 'login' })
+      const session = await api.logout()
+      setGate({ state: 'login', oauth: session.oauth })
     } catch {
       // The server may have ended the session even if the response was lost.
       // Confirm the current state without automatically submitting another POST.
@@ -213,18 +213,21 @@ export function AuthGate({ children }: { children: ReactNode }) {
         <h1>{recovering ? 'Reset your password' : mode === 'signup' ? 'Create your workspace' : 'Sign in to your workspace'}</h1>
         {!recovering && <>
         <div className="oauth-buttons">
-          <a className="oauth-button" href="/api/auth/oauth/google/start/"
-            aria-disabled={!gate.oauth?.google}
-            onClick={event => { if (!gate.oauth?.google) event.preventDefault() }}>
+          <a className="oauth-button" href={gate.oauth?.google ? '/api/auth/oauth/google/start/' : undefined}
+            role="link" aria-disabled={!gate.oauth?.google}>
             <GoogleMark /> Continue with Google
           </a>
-          <a className="oauth-button" href="/api/auth/oauth/github/start/"
-            aria-disabled={!gate.oauth?.github}
-            onClick={event => { if (!gate.oauth?.github) event.preventDefault() }}>
+          <a className="oauth-button" href={gate.oauth?.github ? '/api/auth/oauth/github/start/' : undefined}
+            role="link" aria-disabled={!gate.oauth?.github}>
             <GitHubMark /> Continue with GitHub
           </a>
-          {(!gate.oauth?.google || !gate.oauth?.github) &&
-            <p className="oauth-note">Google/GitHub sign-in is for the workspace owner and turns on once its keys are set on the server. Everyone else can create an account below.</p>}
+          <p className="oauth-note">
+            Google and GitHub sign-in are for the workspace owner only.
+            {(!gate.oauth?.google || !gate.oauth?.github) && <>
+              {' '}{[!gate.oauth?.google && 'Google', !gate.oauth?.github && 'GitHub'].filter(Boolean).join(' and ')} sign-in
+              is disabled because server setup is incomplete. Use your username and password below.
+            </>}
+          </p>
         </div>
         <div className="auth-divider" aria-hidden="true"><span>or</span></div>
         </>}
