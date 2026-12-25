@@ -33,6 +33,11 @@ def private_responses(get_response):
 
     def middleware(request):
         response = get_response(request)
+        response["Content-Security-Policy"] = (
+            "default-src 'self'; object-src 'none'; base-uri 'none'; "
+            "frame-ancestors 'none'; form-action 'self'; "
+            "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:"
+        )
         if request.path_info.startswith(("/api/", "/admin/")):
             add_never_cache_headers(response)
         return response
