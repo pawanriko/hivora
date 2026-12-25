@@ -1,0 +1,32 @@
+.limit-fields { min-width: 0; }
+.limit-fields summary {
+  color: var(--accent); min-height: 44px; padding-block: 12px;
+  cursor: pointer; font-size: 13px; font-weight: 600;
+}
+.limit-fields > div { display: grid; gap: 12px; }
+.limit-fields p, .step-review p { margin: 0; color: var(--muted); font-size: 13px; }
+.limit-fields label, .step-review label {
+  display: grid; gap: 6px; width: 100%; min-width: 0; margin: 0;
+  grid-template-columns: minmax(0, 1fr); font-size: 13px; font-weight: 550;
+}
+.limit-fields input, .step-review textarea {
+  font: inherit; font-weight: 400; color: var(--text); background: var(--bg);
+  border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px; width: 100%; min-width: 0;
+}
+.limit-fields input::placeholder { color: var(--muted); }
+.auto-form .gate-choice { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
+.auto-form .gate-choice input { width: 18px; height: 18px; }
+.step-review {
+  margin-top: 16px; padding: 16px; border: 1px solid var(--border);
+  border-radius: 10px; display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr);
+}
+.step-review h3 { margin: 0; font-size: 16px; font-weight: 600; }
+.step-review textarea { resize: vertical; min-height: 92px; max-height: 340px; }
+.step-review > div { display: flex; gap: 8px; flex-wrap: wrap; }
+.step-review button {
+  min-height: 44px; padding: 8px 14px; color: var(--accent-ink); background: var(--accent);
+  border: 1px solid transparent; border-radius: 8px; font-size: 14px; font-weight: 600;
+}
+.step-review .reject-step { background: var(--surface-2); color: var(--danger); border-color: var(--border); }
+.step-review button:disabled { color: var(--muted); background: var(--surface-2); }
+.step-review button:hover:not(:disabled) { filter: brightness(1.08); }
