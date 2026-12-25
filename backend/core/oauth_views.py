@@ -18,6 +18,8 @@ import hashlib
 import json
 import os
 import secrets
+import time
+from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -56,6 +58,7 @@ PROVIDERS = {
 }
 
 SESSION_KEY = "hivora-oauth"
+STATE_TTL_SECONDS = 600
 TIMEOUT_SECONDS = 15
 MAX_RESPONSE_BYTES = 262_144
 
@@ -90,13 +93,13 @@ def _request_json(request):
     try:
         with _open(request, timeout=TIMEOUT_SECONDS) as response:
             data = response.read(MAX_RESPONSE_BYTES + 1)
-    except (HTTPError, URLError, TimeoutError, OSError) as error:
+    except (HTTPError, URLError, HTTPException, OSError, ValueError) as error:
         raise OAuthError("provider request failed") from error
     if len(data) > MAX_RESPONSE_BYTES:
         raise OAuthError("provider response too large")
     try:
         parsed = json.loads(data)
-    except (ValueError, UnicodeDecodeError) as error:
+    except (ValueError, RecursionError) as error:
         raise OAuthError("invalid provider response") from error
     if not isinstance(parsed, dict):
         raise OAuthError("invalid provider response")
@@ -127,7 +130,10 @@ def _exchange_code(provider, config, code, verifier, redirect_uri):
         )
     )
     token = data.get("access_token")
-    if not isinstance(token, str) or not token:
+    if (
+        not isinstance(token, str) or not token or not token.isascii()
+        or not token.isprintable() or " " in token
+    ):
         raise OAuthError("no access token returned")
     return token
 
@@ -185,6 +191,7 @@ class OAuthStartView(View):
             "provider": provider,
             "state": state,
             "verifier": verifier,
+            "expires": time.time() + STATE_TTL_SECONDS,
         }
         params = {
             "client_id": os.getenv(config["client_id_env"], "").strip(),
@@ -213,9 +220,14 @@ class OAuthCallbackView(View):
         code = request.GET.get("code", "")
         state = request.GET.get("state", "")
         if (
-            request.GET.get("error")
+            "error" in request.GET
+            or len(request.GET.getlist("state")) != 1
+            or len(request.GET.getlist("code")) != 1
+            or not state.isascii()
             or not code
             or not isinstance(pending, dict)
+            or pending.get("expires", 0) <= time.time()
+            or not pending.get("verifier")
             or pending.get("provider") != provider
             or not secrets.compare_digest(str(pending.get("state", "")), state)
         ):
@@ -232,7 +244,7 @@ class OAuthCallbackView(View):
         except OAuthError:
             return _fail(provider)
         allowed = os.getenv(config["allowlist_env"], "").strip().lower()
-        if not allowed or not secrets.compare_digest(identity, allowed):
+        if not allowed or not secrets.compare_digest(identity.encode(), allowed.encode()):
             return _fail(provider)
         owner = (
             get_user_model()
