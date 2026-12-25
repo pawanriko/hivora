@@ -1,29 +1,30 @@
 .auto-view {
-  display: grid; grid-template-columns: minmax(320px, 460px) 1fr; gap: 16px;
+  display: grid; grid-template-columns: minmax(320px, 460px) minmax(0, 1fr); gap: 16px;
   padding: 18px; overflow: auto; align-items: start;
 }
 .auto-card {
+  min-width: 0; overflow-wrap: anywhere;
   border: 1px solid var(--border); border-radius: 12px; background: var(--surface);
   padding: 16px; box-shadow: var(--shadow);
 }
 .auto-card h2, .auto-card h3 { margin: 0; font-size: 16px; }
 .auto-form { display: grid; gap: 14px; }
-.auto-form label { display: grid; gap: 6px; font-size: 13px; font-weight: 550; }
-.auto-form input[type="text"], .auto-form input:not([type]), .auto-form textarea, .auto-form select {
+.auto-form label { display: grid; min-width: 0; gap: 6px; font-size: 13px; font-weight: 550; }
+.auto-form input:not([type="checkbox"]), .auto-form textarea, .auto-form select {
   font: inherit; font-weight: 400; color: var(--text); background: var(--bg);
-  border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px; width: 100%;
+  border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px; width: 100%; min-width: 0;
 }
-.auto-form fieldset { border: 1px solid var(--border); border-radius: 8px; margin: 0; padding: 10px; }
+.auto-form fieldset { min-width: 0; border: 1px solid var(--border); border-radius: 8px; margin: 0; padding: 10px; }
 .auto-form legend { font-size: 12px; color: var(--muted); padding: 0 4px; }
-.auto-steps { display: flex; flex-wrap: wrap; gap: 8px; }
+.auto-steps { max-height: 230px; overflow: auto; padding: 4px; display: flex; flex-wrap: wrap; gap: 8px; }
 .auto-step {
   display: inline-flex !important; align-items: center; gap: 6px;
   border: 1px solid var(--border); border-radius: 999px; padding: 5px 10px;
   background: var(--surface-2); cursor: pointer;
 }
-.auto-step small { color: var(--accent); font-weight: 700; }
-.auto-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 12px; align-items: end; }
-.auto-enabled { display: inline-flex !important; align-items: center; gap: 7px; padding-bottom: 10px; }
+.auto-step small { font-size: 12px; color: var(--accent); font-weight: 700; }
+.auto-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px; align-items: end; }
+.auto-enabled { display: inline-flex !important; align-items: center; gap: 7px; min-height: 39px; }
 .auto-actions {
   display: flex; gap: 8px; flex-wrap: wrap;
   position: sticky; bottom: 0; padding: 10px 0 2px; background: var(--surface);
@@ -34,12 +35,14 @@
   color: var(--text); font-weight: 600; font-size: 13px;
 }
 .auto-actions button[type="submit"] { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+.auto-actions .auto-delete { color: var(--danger); }
 .auto-actions button:disabled { opacity: .55; }
-.auto-note { margin: 0; font-size: 12px; color: var(--muted); }
-.auto-list { display: grid; gap: 12px; }
+.auto-note { margin: 0; font-size: 13px; color: var(--muted); }
+.auto-list { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .auto-list header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .auto-badge {
-  font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 999px;
+  flex-shrink: 0;
+  font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 999px;
   background: var(--surface-3); color: var(--muted);
 }
 .auto-badge[data-enabled="true"] { background: var(--accent-soft); color: var(--accent); }
@@ -47,4 +50,7 @@
 .auto-list dl { display: grid; grid-template-columns: 84px 1fr; gap: 4px 10px; margin: 10px 0 14px; font-size: 13px; }
 .auto-list dt { color: var(--muted); }
 .auto-list dd { margin: 0; overflow-wrap: anywhere; }
-@media (max-width: 900px) { .auto-view { grid-template-columns: 1fr; } }
+.auto-form [role="alert"] { color: var(--danger); }
+.auto-form [role="status"] { color: var(--accent); }
+@media (max-width: 1000px) { .auto-view { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 760px) { .auto-view { padding: 12px; } }
