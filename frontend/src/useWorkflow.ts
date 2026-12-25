@@ -19,6 +19,7 @@ export function useWorkflow(watchRun: boolean) {
   const [runs, setRuns] = useState<RunSummary[]>([])
   const [goal, setGoal] = useState('Build a Django REST API for a habit tracker and review the code.')
   const [busy, setBusy] = useState(false)
+  const [opening, setOpening] = useState(false)
   const [loading, setLoading] = useState(true)
   const [catalogue, setCatalogue] = useState<'loading' | 'ready' | 'error'>('loading')
   const [hasMore, setHasMore] = useState(false)
@@ -196,6 +197,7 @@ export function useWorkflow(watchRun: boolean) {
     current.current = { kind, controller }
     // Opening a saved run is a read: it must not flip the Execute
     // button into its disabled "Executing…" state.
+    setOpening(kind === 'open')
     if (kind === 'write') setBusy(true)
     setError(null)
     try {
@@ -207,6 +209,7 @@ export function useWorkflow(watchRun: boolean) {
     } finally {
       if (!controller.signal.aborted) {
         current.current = null
+        setOpening(false)
         if (kind === 'write') setBusy(false)
       }
     }
@@ -298,7 +301,7 @@ export function useWorkflow(watchRun: boolean) {
 
   return {
     agents, managedAgents, agentsLoading, agentError, reloadManagedAgents, saveAgent,
-    run, runs, goal, setGoal, busy, loading, catalogue, hasMore, loadMoreHistory, error,
+    run, runs, goal, setGoal, busy, opening, loading, catalogue, hasMore, loadMoreHistory, error,
     historyLoading, historyError, search, setSearch, statusFilter, setStatusFilter,
     execute, openRun, rerun, deleteRun, refreshHistory, reloadAgents, decide,
     clearError: () => setError(null),
