@@ -1,4 +1,4 @@
-export type RunStatus = 'queued' | 'running' | 'done' | 'failed'
+export type RunStatus = 'queued' | 'running' | 'paused' | 'done' | 'failed'
 export type TaskStatus = 'pending' | 'working' | 'done' | 'failed' | 'skipped'
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected'
 export type NodeStatus = 'idle' | 'working' | 'done' | 'not-selected' | 'failed'
@@ -7,13 +7,20 @@ export interface Agent {
   model: string; icon: string; color: string; enabled: boolean; sort_order: number
 }
 export interface Task extends Usage {
+  retryable?: boolean
   id: number; agent: Agent; title: string; instruction: string; status: TaskStatus
   output: string; wave: number; sort_order: number; started_at: string | null; finished_at: string | null
 }
 export interface ApprovalItem {
+  task_id?: number | null
   id: number; run: number; action: string; status: ApprovalStatus; created_at: string
 }
-export interface RunSummary extends Usage {
+export interface RunLimits {
+  token_limit?: number | null
+  cost_limit_usd?: string | null
+  usd_per_million?: string
+}
+export interface RunSummary extends Usage, RunLimits {
   id: number; goal: string; status: RunStatus; created_at: string; finished_at: string | null
 }
 export interface RunDetail extends RunSummary {
@@ -36,6 +43,7 @@ export type Session = { csrfToken: string; oauth: OAuthStatus; is_owner: boolean
 
 export type WorkspaceView = 'workflow' | 'chat' | 'automations' | 'executions' | 'agents' | 'providers' | 'connectors' | 'audit'
 export interface Usage {
+  estimated_cost_usd?: string | null
   prompt_tokens?: number | null
   completion_tokens?: number | null
   known_prompt_tokens?: number | null
@@ -67,13 +75,14 @@ export interface CrewTemplate {
 }
 
 export type AutomationTrigger = 'manual' | 'hourly' | 'daily' | 'weekly'
-export interface Automation {
+export interface Automation extends RunLimits {
+  approval_steps?: string[]
   id: number; name: string; goal: string; steps: string[]; model: string
   trigger: AutomationTrigger; enabled: boolean; run_time: string | null
   next_run_at: string | null; last_run_at: string | null
   created_at: string; updated_at: string
 }
-export type AutomationInput = Pick<Automation, 'name' | 'goal' | 'steps' | 'model' | 'trigger' | 'enabled' | 'run_time'>
+export type AutomationInput = RunLimits & Pick<Automation, 'approval_steps' | 'name' | 'goal' | 'steps' | 'model' | 'trigger' | 'enabled' | 'run_time'>
 
 export interface AutomationChatReply {
   reply: string
