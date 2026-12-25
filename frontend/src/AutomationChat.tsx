@@ -1,3 +1,4 @@
+import { Skeleton } from './Skeleton'
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { api } from './api'
 import { Icon } from './Icon'
@@ -29,12 +30,14 @@ export function AutomationChat({ onOpenAutomations }: { onOpenAutomations: () =>
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
   const [contextId, setContextId] = useState<number | null>(null)
+  const [loading, setLoading] = useState(true)
   const [known, setKnown] = useState<Automation[]>([])
   const scrollRef = useRef<HTMLDivElement>(null)
   const idempotencyKeys = useRef(new Map<string, string>())
 
   async function reloadKnown() {
     try { setKnown(await api.automations()) } catch { /* Selector is optional. */ }
+    finally { setLoading(false) }
   }
   useEffect(() => { void reloadKnown() }, [])
   useEffect(() => {
@@ -108,11 +111,11 @@ export function AutomationChat({ onOpenAutomations }: { onOpenAutomations: () =>
     <div className="chat-toolbar">
       <label>
         <span>Editing</span>
-        <select aria-label="Automation to edit" value={contextId ?? ''}
+        {loading ? <Skeleton label="Loading chat automations" shape="line" /> : <select aria-label="Automation to edit" value={contextId ?? ''}
           onChange={event => pickContext(event.target.value)} disabled={busy}>
           <option value="">New automation</option>
           {known.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-        </select>
+        </select>}
       </label>
       {context && <span className="chat-context" title={context.goal}>
         {context.trigger}{context.run_time ? ' · ' + context.run_time + ' IST' : ''} · {context.enabled ? 'enabled' : 'disabled'}
@@ -166,7 +169,7 @@ export function AutomationChat({ onOpenAutomations }: { onOpenAutomations: () =>
         </div>
       </div>)}
       {busy && <div className="chat-row" data-role="assistant">
-        <div className="chat-bubble chat-typing" role="status">Reading your request…</div>
+        <div className="chat-bubble chat-typing"><Skeleton label="Reading your request" shape="line" /></div>
       </div>}
     </div>
 
