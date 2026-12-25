@@ -383,3 +383,18 @@ class Connector(models.Model):
 class RecoveryCode(models.Model):
     user = models.OneToOneField("auth.User", on_delete=models.CASCADE)
     digest = models.CharField(max_length=64)
+
+
+class AutomationWebhook(models.Model):
+    """One optional trigger per workflow, bound to its issuing workspace."""
+
+    id = models.UUIDField(primary_key=True, editable=False)
+    automation = models.OneToOneField(
+        Automation, related_name="webhook", on_delete=models.CASCADE
+    )
+    # Legacy automations have a null user. A subsequent owner must issue
+    # a new token before any requests can use their workspace.
+    issued_to = models.ForeignKey("auth.User", on_delete=models.CASCADE)
+    digest = models.CharField(max_length=64, editable=False)
+    window_start = models.DateTimeField(null=True, editable=False)
+    window_count = models.PositiveSmallIntegerField(default=0, editable=False)
