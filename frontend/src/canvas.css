@@ -29,7 +29,7 @@
 .hv-wires path[data-focus=true] { stroke: color-mix(in srgb, var(--accent) 53%, var(--line)); }
 .hv-wires path:is([data-status=working], [data-status=done]) { stroke: var(--accent); stroke-width: 2; }
 .hv-wires path[data-status=working] { stroke-dasharray: 6 5; animation: hv-travel .65s linear infinite; }
-.hv-wires path[data-status=failed] { stroke: #dc6565; }
+.hv-wires path[data-status=failed] { stroke: var(--danger); }
 @keyframes hv-travel { to { stroke-dashoffset: -22; } }
 
 .hv-node {
@@ -77,14 +77,14 @@
 .hv-label { display: grid; gap: 3px; min-width: 0; }
 .hv-label > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hv-label strong { font-size: 16.5px; letter-spacing: -.025em; font-weight: 650; line-height: 20px; }
-.hv-label > span { font-size: 13.5px; letter-spacing: -.01em; color: color-mix(in srgb, var(--text) 68%, var(--muted)); line-height: 16px; }
+.hv-label > span { font-size: 14px; letter-spacing: -.01em; color: color-mix(in srgb, var(--text) 68%, var(--muted)); line-height: 16px; }
 .hv-foot {
   justify-content: space-between;
   gap: 4px;
   padding: 0 12px;
   border-top: 1px solid var(--border);
   color: var(--muted);
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1;
 }
 .hv-state {
@@ -143,7 +143,7 @@
   background: transparent;
   padding: 0;
   cursor: pointer;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -183,6 +183,20 @@
   white-space: nowrap;
   padding: 0 12px;
   color: color-mix(in srgb, var(--text) 72%, var(--muted));
-  font-size: 12.5px;
+  font-size: 14px;
   line-height: 18px;
+}
+
+/* At fit-to-screen zoom show the name and status. The inspector keeps the detail. */
+.hv-canvas[data-compact=true] .hv-node { grid-template-rows: 1fr 38px; }
+.hv-canvas[data-compact=true] :is(.hv-step, .hv-chip, .hv-time, .hv-label > span) { display: none; }
+.hv-canvas[data-compact=true] .hv-head { align-self: center; justify-content: center; padding: 0 6px; }
+.hv-canvas[data-compact=true] .hv-label strong {
+  font-size: 24px; line-height: 1.12; text-align: center; white-space: normal;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere;
+}
+.hv-canvas[data-compact=true] .hv-foot { justify-content: center; font-size: 23px; }
+@media (max-width: 760px), (pointer: coarse) {
+  @container canvas (width < 480px) { .hv-map { display: none; } }
+  .hv-tools { bottom: 6px; }
 }
