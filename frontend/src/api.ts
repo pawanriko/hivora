@@ -1,4 +1,4 @@
-import type { AuditEntry, Connector, ConnectorInput, ProviderConnection, ProviderConnectionInput, ProviderTestResult, UserProfile, Automation, AutomationChatReply, AutomationInput, ProviderChoice, ProviderResult, Agent, ApprovalItem, ManagedAgent, RunDetail, RunSummary, Session, Task } from './types'
+import type { AuditEntry, CrewTemplate, Connector, ConnectorInput, ProviderConnection, ProviderConnectionInput, ProviderTestResult, UserProfile, Automation, AutomationChatReply, AutomationInput, ProviderChoice, ProviderResult, Agent, ApprovalItem, ManagedAgent, RunDetail, RunSummary, Session, Task } from './types'
 
 export type Decision = 'approve' | 'reject'
 
@@ -224,6 +224,15 @@ async function auth(path: string, signal?: AbortSignal, body?: object): Promise<
   throw new ApiError(200, invalidData)
 }
 
+function isTemplate(value: unknown): value is CrewTemplate {
+  if (!value || typeof value !== 'object') return false
+  const crew = value as Record<string, unknown>
+  return strings(crew, 'name', 'description', 'goal') &&
+    typeof crew.slug === 'string' && /^[a-z0-9-]+$/.test(crew.slug) &&
+    [crew.steps, crew.unavailable].every(entries =>
+      Array.isArray(entries) && entries.every(entry => typeof entry === 'string'))
+}
+
 function isAutomation(value: unknown): value is Automation {
   return isRow(value) &&
     strings(value, 'name', 'goal', 'model', 'created_at', 'updated_at') &&
@@ -277,6 +286,18 @@ export const api = {
   signup: (username: string, password: string, signal?: AbortSignal) =>
     auth('signup', signal, { username, password }),
   logout: (signal?: AbortSignal) => auth('logout', signal, {}),
+  async templates(signal?: AbortSignal): Promise<CrewTemplate[]> {
+    const data = await request('/templates/', signal)
+    if (!Array.isArray(data) || !data.every(isTemplate)) throw new ApiError(200, invalidData)
+    return data
+  },
+  async cloneTemplate(slug: string, idempotencyKey: string): Promise<Automation> {
+    const data = await request('/templates/' + encodeURIComponent(slug) + '/clone/', undefined, {
+      idempotency_key: idempotencyKey,
+    })
+    if (!isAutomation(data)) throw new ApiError(201, invalidData)
+    return data
+  },
   async automations(signal?: AbortSignal): Promise<Automation[]> {
     const data = await request('/automations/', signal)
     if (!Array.isArray(data) || !data.every(isAutomation)) throw new ApiError(200, invalidData)
