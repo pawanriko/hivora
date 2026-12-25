@@ -2,6 +2,32 @@
 
 Hivora is a multi-user AI workflow workspace. An Orchestrator plans a goal, specialist agents produce text in parallel waves, and a Code Reviewer checks implementation proposals. The canvas shows progress, and the owner can inspect results and record approval decisions.
 
+## Getting started
+
+Visitors see interactive examples at `/`. Sign in or create an account to open your private workspace. The interface uses American English. Chat accepts English and Hinglish input. Loading placeholders and short transitions respect reduced-motion preferences.
+
+### Crew templates
+
+Open **Crew templates** from an empty workflow canvas or Automations. Preview the example goal and agents for Blog writer, Research, Code review, Social media or Study notes. **Clone crew** saves a private manual automation. Edit the goal and choose **Run now** or set a schedule. Cloning makes no model call.
+
+Authenticated clients can list `GET /api/templates/` and send `POST /api/templates/{slug}/clone/` with an empty JSON object. To retry a request safely, send the same UUID in `idempotency_key` for that copy.
+
+### Webhooks
+
+1. Open **Automations → Webhook → Create webhook** on a saved automation. Save the URL and one-time token separately in your sending app’s secret store.
+2. With the automation enabled, send a POST over HTTPS. The following example reads both values from the local environment.
+
+```sh
+curl --fail-with-body -X POST "$HIVORA_WEBHOOK_URL" \
+  -H "Authorization: Bearer $HIVORA_WEBHOOK_TOKEN" \
+  -H 'Content-Type: application/json' --data '{}'
+```
+
+3. A 202 response means queued. Review **Executions** in the issuing workspace for the result. Each successful delivery starts a new run using that workspace’s agents and credentials. It leaves the schedule unchanged. Only an empty body or `{}` is accepted, with no query parameters.
+4. **Rotate token** invalidates the old token and keeps the URL. **Remove webhook** revokes access. Treat the token as permission to use your provider quota. Never put it in a URL, chat, or log.
+
+Session clients use GET, POST and DELETE at `/api/automations/{id}/webhook/` to inspect, issue or rotate, and revoke access. Writes require CSRF. The public trigger accepts only its own bearer credential. Invalid credentials return 404, a blocked or disabled automation returns 409, and deliveries above 10 per webhook per 60-second window return 429.
+
 ## Architecture
 
 ```text
@@ -169,7 +195,7 @@ The backend accepts `openai/gpt-oss-120b` and `gemini-3.8-flash` as alternative 
 - Open **Agents** to edit prompts, models and enabled flags or add a custom agent. Built-in slugs remain stable. Disabled agents stay visible in historical runs.
 - Open **Providers** to run an explicit one-shot diagnostic on Groq, Gemini or OpenRouter.
 - Open **Automations** to create/edit/delete saved workflows (name, goal, ordered agent steps, provider/model, manual/hourly/daily/weekly trigger, enabled) and run them now. Scheduled automations fire when the service is awake; on free hosting that may be after the exact time. `python manage.py run_due_automations` enqueues due ones. Open **Audit log** for recent recorded actions.
-- Open **Chat** to describe work in plain English/Hinglish ("Roz tech news ka summary banao, naam Daily Tech rakho") and get an automation created, then keep chatting to edit it (rename, trigger, band/chalu, agent add/remove, new goal) or pick an existing automation to edit. With a provider key configured the Groq → Gemini → OpenRouter chain parses the instruction; without one a deterministic local keyword parser does, and every reply is labelled with the mode used. Unclear instructions get a clarifying question instead of a guess. Paid models and credential-looking text are rejected.
+- Open **Chat** to describe work in plain English/Hinglish ("Roz tech news ka summary banao, naam Daily Tech rakho") and get an automation created, then keep chatting to edit it (rename, reschedule, disable, enable, add or remove agents, change the goal) or pick an existing automation to edit. With a provider key configured the Groq → Gemini → OpenRouter chain parses the instruction; without one a deterministic local keyword parser does, and every reply is labeled with the mode used. Unclear instructions get a clarifying question instead of a guess. Paid models and credential-looking text are rejected.
 - Inspect task outputs and token counts, download the selected run as JSON or Markdown, and record approval decisions. **Esc** closes open menus or panels.
 
 The Django admin at `/admin/` provides read-only inspection for the owner. Use the workspace to manage agents and history. For a local password reset, run `python manage.py changepassword <owner-username>` in the activated backend environment. Existing owner credentials and edited prompts are preserved on redeploy.
@@ -306,7 +332,7 @@ Future work includes durable workers, token-level streaming, independently tampe
   provider/model choice moves that provider first. Every provider card has a
   prominent **Test key** button; saving a key auto-tests it and shows the
   result (model + latency, or the exact error) inline. Coding-tool and
-  custom-provider keys are labelled stored-only.
+  custom-provider keys are labeled stored-only.
 - Automation delete works (inline confirmation), Run now no longer hijacks
   the create form, chat has a 150s timeout + idempotency key (no duplicates
   on retry), and daily/weekly automations support a time of day (IST) —
