@@ -16,6 +16,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from . import kai
 from .models import AuditEntry, Automation, AutomationWebhook
 from .queue import AgentsUnavailable, ProviderKeyRequired, UnsafeGoal, enqueue_run
 from .views import user_scope
@@ -143,7 +144,7 @@ class WebhookTrigger(APIView):
                 run = enqueue_run(
                     automation.goal, user=actor, automation=automation, preserve_schedule=True
                 )
-            except (AgentsUnavailable, ProviderKeyRequired, UnsafeGoal):
+            except (AgentsUnavailable, ProviderKeyRequired, UnsafeGoal, kai.KaiQuotaExceeded):
                 return Response({"detail": "Webhook unavailable."}, status=409)
             hook.window_count += 1
             hook.save(update_fields=["window_start", "window_count"])

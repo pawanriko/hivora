@@ -8,7 +8,11 @@ Visitors see interactive examples at `/`. Sign in or create an account to open y
 
 ### Crew templates
 
-Open **Crew templates** from an empty workflow canvas or Automations. Preview the example goal and agents for Blog writer, Research, Code review, Social media or Study notes. **Clone crew** saves a private manual automation. Edit the goal and choose **Run now** or set a schedule. Cloning makes no model call.
+Open **Crew templates** from an empty workflow canvas or Automations. Preview the example goal and agents for Blog writer, Research, Code review, Social media, Study notes or Daily Website Builder. **Clone crew** saves a private automation (manual, except Daily Website Builder, which is daily at 09:00 IST). Edit the goal and choose **Run now** or set a schedule. Cloning makes no model call.
+
+### Kai Builder
+
+**Kai Builder** (agent slug `kai-builder`) builds real websites and small apps — ek complete single-file HTML website, preview ke saath — powered by [Kai AI](https://kai-ai-02i0.onrender.com), Pawan's own AI assistant. Ask in Chat ("Ek website banao mere cafe ke liye") to build now, or schedule it ("Roz ek fresh website banao") as a daily automation; the **Daily Website Builder** crew template does the same. Kai builds run on Kai's server keys, so no provider key is needed for a Kai-only run; public users get 10 Kai builds per day (the owner is unlimited). The generated HTML is stored as a task artifact (`artifact: {kind: "html", html}` in the run detail) and is only rendered in a sandboxed preview. Server setup: set the same `KAI_SERVICE_TOKEN` value in both the Hivora and Kai Render services (`KAI_BASE_URL` defaults to `https://kai-ai-02i0.onrender.com`); until then Kai builds fail with a clear setup message for the owner.
 
 Authenticated clients can list `GET /api/templates/` and send `POST /api/templates/{slug}/clone/` with an empty JSON object. To retry a request safely, send the same UUID in `idempotency_key` for that copy.
 
@@ -199,6 +203,8 @@ Render Free spins down after 15 minutes without inbound traffic. The first reque
 | `EMAIL_USE_TLS` / `EMAIL_USE_SSL` | STARTTLS (default true) or implicit SSL. Set at most one. |
 | `DEFAULT_FROM_EMAIL` | From address for account email. Defaults to `EMAIL_HOST_USER`. |
 | `HIVORA_PUBLIC_BASE_URL` | Optional public origin for emailed links, e.g. `https://hivora.onrender.com`. Defaults to the request host. |
+| `KAI_BASE_URL` | Kai AI service origin for Kai Builder. Defaults to `https://kai-ai-02i0.onrender.com`. |
+| `KAI_SERVICE_TOKEN` | Shared secret for Kai's service endpoint. Set the same value in both the Hivora and Kai Render services; never in chat or code. Unset: Kai builds fail closed with a setup message. |
 | `ALLOWED_HOSTS` | Comma-separated hostnames you control, without schemes or ports. Local loopback is the default. Render's service hostname is added automatically. |
 | `CSRF_TRUSTED_ORIGINS` | Optional comma-separated full HTTPS origins for extra trusted domains. Same-origin requests need no entry. |
 | `VITE_API_URL` | Frontend build setting, defaults to `/api`. Keep it same-origin. Never put secrets in `VITE_` variables. |

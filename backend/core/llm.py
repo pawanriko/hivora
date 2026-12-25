@@ -174,6 +174,7 @@ def clean_text(value, extra_secrets=()):
             "DATABASE_URL",
             "HIVORA_OWNER_PASSWORD",
             "HIVORA_KEY_ENCRYPTION_SECRET",
+            "KAI_SERVICE_TOKEN",
         )
     } | {str(secret).strip() for secret in extra_secrets if secret}
     for secret in sorted(secrets - {""}, key=len, reverse=True):

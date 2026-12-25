@@ -9,7 +9,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
-from . import __version__
+from . import __version__, kai
 from .audit import (
     record_agent,
     record_automation,
@@ -64,6 +64,13 @@ def provider_key_required_response():
             "code": ProviderKeyRequired.code,
         },
         status=status.HTTP_409_CONFLICT,
+    )
+
+
+def kai_quota_response(exc):
+    return Response(
+        {"detail": str(exc), "code": kai.QUOTA_CODE},
+        status=status.HTTP_429_TOO_MANY_REQUESTS,
     )
 
 
@@ -195,6 +202,8 @@ def queue_response(goal, user=None, automation=None, *, budget=None, source_run=
             data = RunDetailSerializer(result).data
     except ProviderKeyRequired:
         return provider_key_required_response()
+    except kai.KaiQuotaExceeded as exc:
+        return kai_quota_response(exc)
     except UnsafeGoal as exc:
         return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
     except AgentsUnavailable as exc:
@@ -325,9 +334,17 @@ class RetryTask(APIView):
         run = get_object_or_404(
             Run.objects.select_for_update().filter(user_scope(request.user)), pk=pk
         )
-        task = get_object_or_404(run.tasks, pk=task_id)
-        if not has_usable_provider_key(request.user):
+        task = get_object_or_404(run.tasks.select_related("agent"), pk=task_id)
+        kai_only = kai.is_kai_only(run.steps_snapshot) or {
+            t.agent.slug for t in run.tasks.select_related("agent")
+        } <= {"orchestrator", kai.KAI_SLUG}
+        if not kai_only and not has_usable_provider_key(request.user):
             return provider_key_required_response()
+        if task.agent.slug == kai.KAI_SLUG:
+            try:
+                kai.check_quota(request.user, exclude_run_id=run.pk)
+            except kai.KaiQuotaExceeded as exc:
+                return kai_quota_response(exc)
         if (run.status != Run.Status.FAILED or not task.retryable
                 or task.status != Task.Status.FAILED or budget_problem(run)):
             return Response({"detail": "This step cannot be retried."}, status=409)
@@ -389,7 +406,8 @@ class AutomationList(generics.ListCreateAPIView):
         # doomed runs. It can be enabled after connecting a key.
         self._provider_warning = None
         overrides = {"user": self.request.user}
-        if not has_usable_provider_key(self.request.user):
+        # Kai-only automations run on Kai's service keys, no LLM key needed.
+        if not kai.is_kai_only(serializer.validated_data.get("steps")) and not has_usable_provider_key(self.request.user):
             overrides["enabled"] = False
             self._provider_warning = (
                 "Saved disabled because no provider key is connected. "
@@ -429,7 +447,8 @@ class AutomationDetail(generics.RetrieveUpdateDestroyAPIView):
         wants_enabled = serializer.validated_data.get(
             "enabled", serializer.instance.enabled
         )
-        if wants_enabled and not has_usable_provider_key(self.request.user):
+        steps = serializer.validated_data.get("steps", serializer.instance.steps)
+        if wants_enabled and not kai.is_kai_only(steps) and not has_usable_provider_key(self.request.user):
             overrides["enabled"] = False
             self._provider_warning = (
                 "Kept disabled because no provider key is connected. "
@@ -468,6 +487,8 @@ class AutomationRun(APIView):
                 data = RunDetailSerializer(detailed_runs().get(pk=run.pk)).data
         except ProviderKeyRequired:
             return provider_key_required_response()
+        except kai.KaiQuotaExceeded as exc:
+            return kai_quota_response(exc)
         except UnsafeGoal as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         except AgentsUnavailable as exc:

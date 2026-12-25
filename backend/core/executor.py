@@ -8,9 +8,10 @@ from itertools import groupby
 
 from django.utils import timezone
 
-from . import llm, planning, routing
+from . import kai, llm, planning, routing
 from .budgets import BudgetExceeded, budget_problem, remaining_tokens
 from .models import USAGE_FIELDS, Agent, ApprovalItem, Run, Task
+from .permissions import is_owner
 from .provider_keys import (
     any_provider_configured,
     env_keys_allowed,
@@ -152,7 +153,7 @@ def _synthesis(text, tasks):
 
 
 def _wave(run_id, token, tasks, batch, feedback=None, credentials=None,
-          profile="", allow_env_keys=True):
+          profile="", allow_env_keys=True, owner=False):
     """Use one input snapshot, including when caps require serial dispatch."""
     # A retried sibling receives the original wave's inputs, not results
     # from parallel calls that happened to finish before the failure.
@@ -165,10 +166,18 @@ def _wave(run_id, token, tasks, batch, feedback=None, credentials=None,
     # the first response. Submit the next batch only after checking receipts.
     batches = ([task] for task in batch) if capped else (batch,)
     for group in batches:
-        _dispatch(run_id, token, prior, group, feedback, credentials, profile, allow_env_keys)
+        _dispatch(run_id, token, prior, group, feedback, credentials, profile, allow_env_keys, owner)
 
 
-def _dispatch(run_id, token, prior, batch, feedback, credentials, profile, allow_env_keys):
+def _ask_kai(task, goal, prior, feedback, owner):
+    """Kai Builder step: real build via Kai AI, not an LLM text persona."""
+    instruction = task.instruction
+    if feedback:
+        instruction += "\nRevise the build to resolve the reviewer findings: " + feedback[-2000:]
+    return kai.build_website(goal, instruction, prior, owner=owner)
+
+
+def _dispatch(run_id, token, prior, batch, feedback, credentials, profile, allow_env_keys, owner=False):
     with owned_run(run_id, token) as run:
         goal = run.goal
         model_hint = run.provider_model or None
@@ -190,7 +199,10 @@ def _dispatch(run_id, token, prior, batch, feedback, credentials, profile, allow
                     else "\nRevise your prior work to resolve the reviewer findings."
                 )
                 data["review_feedback"] = feedback[-4000:]
-            futures[pool.submit(_ask, task.agent, rules, data, model_hint, credentials, profile, allow_env_keys)] = task
+            if task.agent.slug == kai.KAI_SLUG:
+                futures[pool.submit(_ask_kai, task, goal, prior, feedback, owner)] = task
+            else:
+                futures[pool.submit(_ask, task.agent, rules, data, model_hint, credentials, profile, allow_env_keys)] = task
 
         for future in as_completed(futures):
             task = futures[future]
@@ -198,9 +210,41 @@ def _dispatch(run_id, token, prior, batch, feedback, credentials, profile, allow
                 response = future.result()
             except Exception as exc:
                 _account(run_id, token, task, exc, credentials)
+                if isinstance(exc, kai.KaiError):
+                    # Keep the clear, safe Kai message on the task itself.
+                    with owned_run(run_id, token) as run:
+                        Task.objects.filter(pk=task.pk, run=run).update(
+                            output=str(exc)[: llm.MAX_OUTPUT_CHARS],
+                            artifact_kind="",
+                            artifact_text="",
+                        )
+                    task.output = str(exc)
                 # Finish recording independent siblings. The queue will fail
                 # the unfinished tasks and skip remaining waves.
                 failure = exc
+                continue
+            if isinstance(response, kai.KaiBuild):
+                # Kai runs on the owner's Kai service keys: no LLM token
+                # receipts to account. HTML goes to the artifact fields;
+                # task output stays a short summary within the output cap.
+                answer = (
+                    response.summary
+                    + "\n\nYour website is ready in the preview below. "
+                    "Built by Kai Builder, powered by Kai AI — try Kai "
+                    f"directly: {kai.KAI_PUBLIC_URL}"
+                )[: llm.MAX_OUTPUT_CHARS]
+                with owned_run(run_id, token) as run:
+                    Task.objects.filter(pk=task.pk, run=run).update(
+                        output=answer,
+                        artifact_kind="html",
+                        artifact_text=response.html,
+                        status=Task.Status.DONE,
+                        finished_at=timezone.now(),
+                    )
+                task.output = answer
+                task.artifact_kind = "html"
+                task.artifact_text = response.html
+                task.status = Task.Status.DONE
                 continue
             _account(run_id, token, task, response, credentials)
             answer = _answer(response)
@@ -276,12 +320,20 @@ def execute_run(run_id, token):
         # counted provider calls instead of planning around a missing key.
         # Legacy runs (pre-multi-user) belong to the owner.
         actor = run_user if run_user is not None else owner_user()
-        if not any_provider_configured(actor):
+        steps_snapshot = list(run.steps_snapshot or [])
+        existing_slugs = {
+            task.agent.slug
+            for task in run.tasks.select_related("agent")
+            if task.agent.slug != planning.ORCHESTRATOR
+        }
+        # Kai-only runs use the owner's Kai service keys and need no LLM
+        # provider key (planning is deterministic, synthesis is skipped).
+        kai_only = kai.is_kai_only(steps_snapshot) or existing_slugs == {kai.KAI_SLUG}
+        if not kai_only and not any_provider_configured(actor):
             raise llm.LLMError(
                 llm.PROVIDER_KEY_REQUIRED_MESSAGE,
                 code=llm.PROVIDER_KEY_REQUIRED_CODE,
             )
-        steps_snapshot = list(run.steps_snapshot or [])
         provider_model = run.provider_model or None
         gates = set(run.approval_snapshot)
         existing = list(run.tasks.select_related("agent"))
@@ -314,6 +366,9 @@ def execute_run(run_id, token):
     credentials = llm.RunCredentials(saved_credentials(actor), remaining_tokens=remaining_tokens(run))
     profile = profile_context(actor)
     allow_env = env_keys_allowed(actor)
+    # Legacy (user=None) runs are the owner's; only the owner sees Kai
+    # setup details, public users get the generic unavailable message.
+    owner = run_user is None or (actor is not None and is_owner(actor))
 
     if not tasks:
         if steps_snapshot:
@@ -351,6 +406,14 @@ def execute_run(run_id, token):
     # A saved review alongside unfinished work means the automatic revision
     # already started. Never re-run completed builders on a reviewer retry.
     feedback = reviewer.output if reviewer and reviewer.status == Task.Status.PENDING else ""
+    kai_only = {t.agent.slug for t in tasks} == {kai.KAI_SLUG}
+    if any(
+        t.agent.slug == kai.KAI_SLUG and t.status == Task.Status.PENDING
+        for t in tasks
+    ):
+        # Covers planner-chosen Kai steps and retries; enqueue already
+        # counted this run, so exclude it here.
+        kai.check_quota(run_user, exclude_run_id=run_id)
     for _, group in groupby(tasks, key=lambda t: t.wave):
         wave = list(group)
         pending = [t for t in wave if t.status == Task.Status.PENDING]
@@ -358,7 +421,7 @@ def execute_run(run_id, token):
             for task in pending:
                 if task.agent.slug in gates and _pause_before(run_id, token, task):
                     return
-            _wave(run_id, token, tasks, pending, feedback, credentials, profile, allow_env)
+            _wave(run_id, token, tasks, pending, feedback, credentials, profile, allow_env, owner)
         if any(t.status == Task.Status.FAILED and t is not reviewer for t in wave):
             raise planning.PlanningError("Another step failed. Retry that step to continue.")
 
@@ -370,14 +433,19 @@ def execute_run(run_id, token):
                 status=Task.Status.PENDING, started_at=None, finished_at=None
             )
         for _, group in groupby(revision_tasks, key=lambda t: t.wave):
-            _wave(run_id, token, tasks, list(group), reviewer.output, credentials, profile, allow_env)
-        _wave(run_id, token, tasks, [reviewer], reviewer.output, credentials, profile, allow_env)
+            _wave(run_id, token, tasks, list(group), reviewer.output, credentials, profile, allow_env, owner)
+        _wave(run_id, token, tasks, [reviewer], reviewer.output, credentials, profile, allow_env, owner)
 
     failed = reviewer is not None and reviewer.status == Task.Status.FAILED
     if failed:
         result = (
             "Quality gate failed. Release withheld.\n\nFindings\n" + reviewer.output
         )
+        suggestions = []
+    elif kai_only:
+        # No LLM synthesis for a Kai-only build: the Kai task output is
+        # the result, and the HTML artifact rides on that task.
+        result = tasks[-1].output
         suggestions = []
     else:
         # Synthesis belongs to the orchestrator. Keep it live so lease

@@ -148,6 +148,8 @@ Wave 1 is the Orchestrator alone. Assign at least one specialist starting in wav
 Include all required implementation specialists. Use consecutive integer waves in order.
 Group independent work in the same wave. A code-builder or game-dev task requires
 code-reviewer alone in the last wave, after all specialists. Never authorize external actions.
+kai-builder builds a complete single-file HTML website/app artifact; assign it only
+when the user explicitly asks Kai to build a website or small app.
 """
 
 
@@ -168,6 +170,17 @@ def plan_from_steps(step_slugs, agents) -> list[PlanTask]:
         raise PlanningError("Assign a specialist before review.")
     for slug in specialists:
         agent = enabled[slug]
+        if slug == "kai-builder":
+            tasks.append(
+                PlanTask(
+                    slug,
+                    "Build the website with Kai Builder",
+                    "Build a complete single-file HTML website or small app "
+                    "for the user's goal, using any earlier step context.",
+                    2,
+                )
+            )
+            continue
         tasks.append(
             PlanTask(
                 slug,

@@ -25,12 +25,19 @@ class Agent(models.Model):
         if user is None or is_owner(user):
             return cls.objects.filter(member=None)
         catalog = cls.objects.filter(member=user)
-        if not catalog.exists():
-            copies = []
-            for position, definition in enumerate(AGENTS, 1):
-                agent = cls(member=user, sort_order=position, **definition)
-                agent.system_prompt += "\n\n" + STANDING_RULES
-                copies.append(agent)
+        # Seed a new member's catalogue, and backfill built-in agents added
+        # after an existing member's catalogue was created (e.g. Kai
+        # Builder). Rows that already exist — including disabled ones —
+        # are never touched.
+        existing = set(catalog.values_list("slug", flat=True))
+        copies = []
+        for position, definition in enumerate(AGENTS, 1):
+            if definition["slug"] in existing:
+                continue
+            agent = cls(member=user, sort_order=position, **definition)
+            agent.system_prompt += "\n\n" + STANDING_RULES
+            copies.append(agent)
+        if copies:
             cls.objects.bulk_create(copies, ignore_conflicts=True)
         return catalog
 
@@ -187,6 +194,11 @@ class Run(TokenUsage, RunBudget):
     # Snapshots so editing/deleting an automation cannot change a queued run.
     steps_snapshot = models.JSONField(default=list, blank=True, editable=False)
     approval_snapshot = models.JSONField(default=list, blank=True, editable=False)
+    # Chat direct-build idempotency: a retried message returns the same run
+    # instead of building (and billing Kai) twice.
+    idempotency_key = models.CharField(
+        max_length=80, null=True, blank=True, editable=False
+    )
     provider_model = models.CharField(max_length=80, blank=True, default="", editable=False)
     status = models.CharField(max_length=10, choices=Status, default=Status.QUEUED)
     final_result = models.TextField(blank=True)
@@ -201,6 +213,13 @@ class Run(TokenUsage, RunBudget):
 
     class Meta:
         ordering = ("-created_at", "-pk")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "idempotency_key"],
+                condition=models.Q(idempotency_key__isnull=False),
+                name="unique_run_idempotency_per_user",
+            )
+        ]
 
     def __str__(self):
         return f"Run {self.pk} · {self.goal[:60]}"
@@ -220,6 +239,11 @@ class Task(TokenUsage):
     instruction = models.TextField()
     status = models.CharField(max_length=10, choices=Status, default=Status.PENDING)
     output = models.TextField(blank=True)
+    # Generated artifact (Kai Builder single-file HTML). Stored verbatim,
+    # size-capped in core.kai, and only rendered by the frontend inside a
+    # sandboxed preview — the backend never executes it.
+    artifact_kind = models.CharField(max_length=20, blank=True, default="")
+    artifact_text = models.TextField(blank=True, default="")
     # Only worker failures with a durable checkpoint can be resumed.
     retryable = models.BooleanField(default=False, editable=False)
     wave = models.PositiveIntegerField(default=1)

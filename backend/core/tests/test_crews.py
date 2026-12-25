@@ -32,10 +32,11 @@ class CrewTests(APITestCase):
         self.assertEqual(client.post(CLONE, {}).status_code, 403)
         self.assertFalse(Automation.objects.exists())
 
-    def test_five_usable_manual_crews_no_provider_calls_or_schedules(self):
+    def test_six_usable_crews_no_provider_calls(self):
         crews = self.client.get(LIST).json()
         self.assertEqual([c["slug"] for c in crews], [
-            "blog-writer", "research", "code-review", "social-media", "study-notes",
+            "blog-writer", "research", "code-review", "social-media",
+            "study-notes", "daily-website-builder",
         ])
         self.assertFalse(Automation.objects.exists())
         for crew in crews:
@@ -44,8 +45,12 @@ class CrewTests(APITestCase):
                 response = self.client.post(f"{LIST}{crew['slug']}/clone/", {})
                 self.assertEqual(response.status_code, 201)
                 saved = response.json()
-                self.assertEqual(saved["trigger"], "manual")
-                self.assertIsNone(saved["next_run_at"])
+                self.assertEqual(saved["trigger"], crew["trigger"])
+                if crew["trigger"] == "daily":
+                    self.assertEqual(saved["run_time"], "09:00")
+                    self.assertIsNotNone(saved["next_run_at"])
+                else:
+                    self.assertIsNone(saved["next_run_at"])
                 self.assertEqual(saved["model"], "")
                 self.assertTrue(saved["enabled"])
                 for field in ("name", "goal", "steps"):
@@ -54,7 +59,7 @@ class CrewTests(APITestCase):
                 self.assertEqual([step.agent_slug for step in plan], ["orchestrator", *crew["steps"]])
                 self.assertEqual(self.client.post(f"/api/automations/{saved['id']}/run/", {}).status_code, 201)
                 self.assertEqual(Run.objects.get(automation_id=saved["id"]).steps_snapshot, crew["steps"])
-        self.assertEqual(Automation.objects.filter(user=self.alice).count(), 5)
+        self.assertEqual(Automation.objects.filter(user=self.alice).count(), 6)
 
     def test_clones_are_independent_and_retries_are_scoped(self):
         payload = {"idempotency_key": str(uuid4())}

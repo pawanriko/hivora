@@ -143,6 +143,15 @@ def _markdown(data):
             "",
             _code(task["output"] or "(no output yet)"),
         ]
+        artifact = task.get("artifact")
+        if artifact:
+            # The HTML itself rides in the JSON export / run preview; the
+            # markdown note keeps this file readable and safe to open.
+            lines += [
+                "",
+                f"- Artifact: {artifact['kind']} "
+                f"({len(artifact.get('html', ''))} chars, in the JSON export)",
+            ]
     if not data["tasks"]:
         lines += ["", "No tasks recorded."]
     lines += ["", "## Approvals", "", "Step approvals control workflow progress. Other decisions record intent only."]

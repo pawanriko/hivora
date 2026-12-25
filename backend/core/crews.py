@@ -1,6 +1,7 @@
 """Built-in crews are public definitions, never snapshots of another account."""
 
 from dataclasses import asdict, dataclass
+from datetime import time as dt_time
 from uuid import UUID
 
 from django.db import transaction
@@ -11,6 +12,7 @@ from rest_framework.views import APIView
 
 from .audit import record_automation
 from .models import Agent, Automation
+from .queue import next_run_time
 from .serializers import AutomationSerializer
 
 
@@ -20,6 +22,8 @@ class Crew:
     description: str
     goal: str
     steps: tuple[str, ...]
+    trigger: str = "manual"
+    run_time: str | None = None
 
     def unavailable(self, enabled):
         return sorted({"orchestrator", *self.steps} - enabled)
@@ -75,6 +79,21 @@ CREWS = {
         "Include a common mistake and a five-minute revision checklist.",
         ("researcher", "exam-coach"),
     ),
+    "daily-website-builder": Crew(
+        "Daily Website Builder",
+        "Har din Kai Builder ek fresh website banata hai — powered by Kai AI. "
+        "No provider key needed.",
+        "Analyze the topic and example sites described here, then build a "
+        "fresh, complete single-file HTML website on that theme with real "
+        "content and working interactive elements. Topic: a small chai "
+        "cafe in Delhi with a menu, prices and a table-booking form. "
+        "Example sites to take inspiration from (style only, do not copy): "
+        "describe your own examples here after cloning. Make each day's "
+        "version feel new: vary the layout, colors and headline.",
+        ("kai-builder",),
+        trigger="daily",
+        run_time="09:00",
+    ),
 }
 
 
@@ -113,7 +132,13 @@ class CloneCrew(APIView):
                 {"detail": "Unavailable agents: " + ", ".join(missing)},
                 status=status.HTTP_409_CONFLICT,
             )
-        defaults = {"name": crew.name, "goal": crew.goal, "steps": list(crew.steps)}
+        defaults = {
+            "name": crew.name,
+            "goal": crew.goal,
+            "steps": list(crew.steps),
+            "trigger": crew.trigger,
+            "run_time": dt_time.fromisoformat(crew.run_time) if crew.run_time else None,
+        }
         if key is None:
             automation = Automation.objects.create(user=request.user, **defaults)
             created = True
@@ -122,6 +147,8 @@ class CloneCrew(APIView):
                 user=request.user, idempotency_key=key, defaults=defaults
             )
         if created:
+            automation.next_run_at = next_run_time(automation)
+            automation.save(update_fields=["next_run_at"])
             record_automation(automation, action="created")
         return Response(
             AutomationSerializer(automation).data,

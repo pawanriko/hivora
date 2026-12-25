@@ -40,7 +40,13 @@ from .provider_keys import (
     profile_context,
     saved_credentials,
 )
-from .queue import AgentsUnavailable, ProviderKeyRequired, UnsafeGoal, enqueue_run, next_run_time
+from .queue import (
+    AgentsUnavailable,
+    ProviderKeyRequired,
+    UnsafeGoal,
+    enqueue_run,
+    next_run_time,
+)
 from .serializers import _CREDENTIAL, AutomationSerializer, RunDetailSerializer
 from .views import PostUserRateThrottle, detailed_runs, kai_quota_response, user_scope
 

@@ -17,6 +17,7 @@ from django.db import (
 )
 from django.utils import timezone
 
+from . import kai
 from .audit import record_run_created, record_run_finished
 from .budgets import BudgetExceeded, budget_problem
 from .llm import (
@@ -103,12 +104,13 @@ def next_run_time(automation, *, from_time=None):
 
 
 def enqueue_run(
-    goal, *, automation=None, user=None, preserve_schedule=False, budget=None, source_run=None
+    goal, *, automation=None, user=None, preserve_schedule=False, budget=None,
+    source_run=None, steps=None, idempotency_key=None,
 ):
     if clean_text(goal) != goal:
         raise UnsafeGoal("Remove credentials or invalid characters from the goal.")
     required = {"orchestrator"}
-    steps, approvals, model = [], [], ""
+    approvals, model = [], ""
     if automation is not None:
         steps, approvals, model = automation.steps, automation.approval_steps, automation.model
         budget = automation.budget
@@ -117,6 +119,7 @@ def enqueue_run(
         approvals = source_run.approval_snapshot
         model = source_run.provider_model
         budget = source_run.budget
+    steps = list(steps or [])
     if steps:
         required.update(steps)
         if {"code-builder", "game-dev"}.intersection(steps):
@@ -128,8 +131,18 @@ def enqueue_run(
     if routed:
         required.add("code-reviewer")
     user = user if user is not None else getattr(automation, "user", None)
-    # Preflight: never create a run that can only fail for a missing key.
-    require_provider_key(user)
+    # A retried direct-build chat message returns its original run instead
+    # of building (and spending Kai quota) twice.
+    if idempotency_key and user is not None:
+        existing = Run.objects.filter(user=user, idempotency_key=idempotency_key).first()
+        if existing is not None:
+            return existing
+    # Kai Builder runs on the owner's Kai service keys, so a Kai-only run
+    # needs no LLM provider key. Mixed runs still preflight as before.
+    if not kai.is_kai_only(steps):
+        require_provider_key(user)
+    if kai.KAI_SLUG in steps:
+        kai.check_quota(user)
     enabled = set(
         Agent.for_user(user).filter(enabled=True, slug__in=required).values_list(
             "slug", flat=True
@@ -146,6 +159,7 @@ def enqueue_run(
             steps_snapshot=list(steps),
             approval_snapshot=list(approvals),
             provider_model=model,
+            idempotency_key=idempotency_key or None,
             **(budget or {}),
         )
         if automation is not None:
@@ -350,7 +364,7 @@ def _work():
                     execute_run(run_id, token)
                 except LostLease:
                     log.warning("Run %s lost its worker lease", run_id)
-                except (LLMError, PlanningError, BudgetExceeded) as exc:
+                except (LLMError, PlanningError, BudgetExceeded, kai.KaiError) as exc:
                     log.error("Run %s failed (%s)", run_id, type(exc).__name__)
                     message = str(exc)
                     if isinstance(exc, LLMError) and not (
@@ -423,6 +437,12 @@ def enqueue_due_automations(now=None):
             # stays enabled and resumes once a key is connected.
             log.warning(
                 "Due automation %s skipped: no provider key connected",
+                automation.pk,
+            )
+        except kai.KaiQuotaExceeded:
+            # Daily Kai quota spent: skip this slot, resume tomorrow.
+            log.warning(
+                "Due automation %s skipped: Kai daily quota reached",
                 automation.pk,
             )
         except (AgentsUnavailable, UnsafeGoal):

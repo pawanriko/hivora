@@ -49,7 +49,7 @@ class ModelTests(TestCase):
 
 
 class SeedAgentsTests(TestCase):
-    def test_seed_creates_eight_distinct_prompts_with_standing_rules(self):
+    def test_seed_creates_nine_distinct_prompts_with_standing_rules(self):
         call_command("seed_agents", stdout=StringIO())
         prompts = dict(Agent.objects.values_list("slug", "system_prompt"))
         self.assertEqual(
@@ -63,9 +63,10 @@ class SeedAgentsTests(TestCase):
                 "exam-coach",
                 "game-dev",
                 "adlens-analyst",
+                "kai-builder",
             },
         )
-        self.assertEqual(len(set(prompts.values())), 8)
+        self.assertEqual(len(set(prompts.values())), 9)
         for slug, prompt in prompts.items():
             with self.subTest(slug=slug):
                 self.assertIn(len(prompt.split()), range(150, 251))

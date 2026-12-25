@@ -16,7 +16,7 @@ class PublicEndpointTests(APITestCase):
         response = self.client.get("/api/health/")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["status"], "ok")
-        self.assertEqual(response.json()["version"], "0.16.0")
+        self.assertEqual(response.json()["version"], "0.17.0")
 
     def test_cors_preflight_only_allows_expected_origin(self):
         for origin, expected in (
@@ -68,7 +68,7 @@ class RunTests(APITestCase):
         response = self.client.get("/api/agents/")
         self.assertEqual(response.status_code, 200)
         agents = response.json()
-        self.assertEqual(len(agents), 7)
+        self.assertEqual(len(agents), 8)
         self.assertNotIn("researcher", [agent["slug"] for agent in agents])
         for agent in agents:
             self.assertNotIn("system_prompt", agent)

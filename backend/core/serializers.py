@@ -132,6 +132,14 @@ class ManagedAgentSerializer(AgentSerializer):
 class TaskSerializer(serializers.ModelSerializer):
     agent = serializers.SerializerMethodField()
     estimated_cost_usd = serializers.SerializerMethodField()
+    # Kai Builder artifact: {"kind": "html", "html": "..."} or null.
+    # The frontend must render it only in a sandboxed preview.
+    artifact = serializers.SerializerMethodField()
+
+    def get_artifact(self, task):
+        if task.artifact_kind == "html" and task.artifact_text:
+            return {"kind": "html", "html": task.artifact_text}
+        return None
 
     def get_estimated_cost_usd(self, task):
         return estimated_cost_text(task, task.run.usd_per_million)
@@ -159,6 +167,7 @@ class TaskSerializer(serializers.ModelSerializer):
             "instruction",
             "status",
             "output",
+            "artifact",
             "retryable",
             "wave",
             "sort_order",

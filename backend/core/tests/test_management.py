@@ -171,7 +171,7 @@ class ManagementTests(APITestCase):
         )
         Agent.objects.filter(slug="ui-designer").delete()
         call_command("seed_agents", "--create-only", stdout=StringIO())
-        self.assertEqual(Agent.objects.count(), 8)
+        self.assertEqual(Agent.objects.count(), 9)
         researcher = Agent.objects.get(slug="researcher")
         self.assertEqual(researcher.name, "Source verifier")
         self.assertEqual(researcher.system_prompt, "Check dates.")

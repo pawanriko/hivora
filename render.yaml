@@ -58,3 +58,9 @@ services:
         sync: false
       - key: HIVORA_PUBLIC_BASE_URL
         sync: false
+      # Kai Builder: KAI_SERVICE_TOKEN must match the same value set on
+      # the Kai (kai-ai) Render service. Dashboard only, never in repo.
+      - key: KAI_BASE_URL
+        value: "https://kai-ai-02i0.onrender.com"
+      - key: KAI_SERVICE_TOKEN
+        sync: false

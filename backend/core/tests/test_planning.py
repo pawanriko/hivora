@@ -123,7 +123,7 @@ class PlannerTests(SimpleTestCase):
             task(slug, 2)
             for slug in self.roster
             if slug not in ("orchestrator", "code-reviewer")
-        ]
+        ][:6]
         self.roster["other"] = Agent(slug="other", role="Extra specialist")
         self.chat.side_effect = [
             response(BOSS, *work, task("other", 2)),
