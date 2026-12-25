@@ -86,9 +86,21 @@ def _reported_usage(data, provider):
 class RunCredentials(dict):
     """Shared only by the planner and workers of one run."""
 
-    def __init__(self, credentials):
+    def __init__(self, credentials, *, remaining_tokens=None):
         super().__init__(credentials)
         self.rejected = {}
+        self.remaining_tokens = remaining_tokens
+
+
+def _remaining_after(remaining, receipts):
+    """Check retries and provider fallbacks before starting another request."""
+    if remaining is None:
+        return None
+    for prompt, completion in receipts:
+        if prompt is None or completion is None:
+            return 0
+        remaining -= prompt + completion
+    return max(remaining, 0)
 
 
 def _http_classification(status, body=None):
@@ -188,7 +200,7 @@ def _error_details(error, provider):
     return (None, None), _http_classification(error.code)
 
 
-def _request_json(url, headers, payload, *, provider, retries=MAX_RETRIES):
+def _request_json(url, headers, payload, *, provider, retries=MAX_RETRIES, remaining_tokens=None):
     request = Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
@@ -234,6 +246,8 @@ def _request_json(url, headers, payload, *, provider, retries=MAX_RETRIES):
                 ) from None
             delay = _retry_delay(error, attempt)
         prior_usage += (attempt_usage,)
+        if _remaining_after(remaining_tokens, prior_usage) == 0:
+            raise _ProviderError("retry stopped by run limit", usage=prior_usage)
         time.sleep(delay)
     raise _ProviderError("request failed")
 
@@ -294,7 +308,7 @@ def _generation(data, prior_usage, provider, parse, extra_secrets=()):
         raise
 
 
-def _groq(system, user, key, model, *, diagnostic=False, extra_secrets=()):
+def _groq(system, user, key, model, *, diagnostic=False, extra_secrets=(), remaining_tokens=None):
     data, prior = _request_json(
         "https://api.groq.com/openai/v1/chat/completions",
         {"Authorization": f"Bearer {key}"},
@@ -307,11 +321,12 @@ def _groq(system, user, key, model, *, diagnostic=False, extra_secrets=()):
             "max_completion_tokens": 256 if diagnostic else 2048,
         },
         provider="groq", retries=0 if diagnostic else MAX_RETRIES,
+        remaining_tokens=remaining_tokens,
     )
     return _generation(data, prior, "groq", _parse_groq, extra_secrets)
 
 
-def _gemini(system, user, key, model, *, diagnostic=False, extra_secrets=()):
+def _gemini(system, user, key, model, *, diagnostic=False, extra_secrets=(), remaining_tokens=None):
     data, prior = _request_json(
         f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
         {"x-goog-api-key": key},
@@ -321,11 +336,12 @@ def _gemini(system, user, key, model, *, diagnostic=False, extra_secrets=()):
             "generationConfig": {"maxOutputTokens": 256 if diagnostic else 2048},
         },
         provider="gemini", retries=0 if diagnostic else MAX_RETRIES,
+        remaining_tokens=remaining_tokens,
     )
     return _generation(data, prior, "gemini", _parse_gemini, extra_secrets)
 
 
-def _openrouter(system, user, key, model, *, diagnostic=False, extra_secrets=()):
+def _openrouter(system, user, key, model, *, diagnostic=False, extra_secrets=(), remaining_tokens=None):
     data, prior = _request_json(
         "https://openrouter.ai/api/v1/chat/completions",
         {
@@ -342,6 +358,7 @@ def _openrouter(system, user, key, model, *, diagnostic=False, extra_secrets=())
             "max_tokens": 256 if diagnostic else 2048,
         },
         provider="openrouter", retries=0 if diagnostic else MAX_RETRIES,
+        remaining_tokens=remaining_tokens,
     )
     return _generation(data, prior, "openrouter", _parse_openrouter, extra_secrets)
 
@@ -435,6 +452,7 @@ def chat(system: str, user: str, model_hint: str | None = None, credentials=None
         raise LLMError("System and user messages must be strings.")
     if len(system) > MAX_INPUT_CHARS or len(user) > MAX_INPUT_CHARS:
         raise LLMError("Prompt exceeds the configured size limit.")
+    remaining = credentials.remaining_tokens if isinstance(credentials, RunCredentials) else None
     rejected = credentials.rejected if isinstance(credentials, RunCredentials) else {}
     credentials = credentials or {}
     saved_secrets = tuple(
@@ -458,7 +476,10 @@ def chat(system: str, user: str, model_hint: str | None = None, credentials=None
                 name, model_hint, credentials.get(name),
                 allow_env_keys=allow_env_keys,
             )
-            result = generate(system, user, key, model, extra_secrets=saved_secrets)
+            result = generate(
+                system, user, key, model, extra_secrets=saved_secrets,
+                remaining_tokens=remaining,
+            )
             usage += result.usage
             prompt, completion = result.usage[-1]
             return ChatResult(
@@ -473,4 +494,7 @@ def chat(system: str, user: str, model_hint: str | None = None, credentials=None
             if error.http_status in (401, 403) or error.code == "invalid_key":
                 rejected[name] = failures[-1]
             usage += error.usage
+            remaining = _remaining_after(remaining, error.usage)
+            if remaining == 0:
+                break
     raise LLMError("All providers unavailable (" + "; ".join(failures) + ").", usage=usage)
