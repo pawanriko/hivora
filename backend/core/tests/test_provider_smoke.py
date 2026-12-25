@@ -256,3 +256,37 @@ class SmokePermissionTests(TestCase):
                 self.request({"provider": "groq"}, self.owner).status_code, 429
             )
         smoke.assert_not_called()
+
+    @patch.dict(os.environ, {"GROQ_API_KEY": "example", "GEMINI_API_KEY": "example",
+                            "OPENROUTER_API_KEY": "example"}, clear=True)
+    @patch("core.llm._open")
+    def test_all_checks_only_accessible_keys(self, send):
+        self.assertEqual(self.request({"provider": "all"}, self.other).data, {"providers": {}})
+        send.side_effect = [
+            http_error(403, {"error": {"message": "sensitive"}}),
+            http_error(400, {"error": {"details": [{"reason": "API_KEY_INVALID"}]}}),
+            groq(),
+        ]
+        result = self.request({"provider": "all"}, self.owner).data
+        self.assertEqual(send.call_count, 3)
+        self.assertEqual({k: v["status"] for k, v in result["providers"].items()},
+                         {"openrouter": "access-denied", "gemini": "invalid-key", "groq": "ok"})
+        for value in ("sensitive", "example", "OK"):
+            self.assertNotIn(value, str(result))
+
+    @patch.dict(os.environ, {"OPENROUTER_API_KEY": "example", "GROQ_API_KEY": "example"}, clear=True)
+    @patch("core.llm._open")
+    def test_auth_rejection_is_scoped_to_one_run(self, send):
+        send.side_effect = [http_error(403, {}), groq(), groq(), groq()]
+        keys = llm.RunCredentials({})
+        for _ in range(2):
+            self.assertEqual(llm.chat("s", "u", credentials=keys).provider, "groq")
+        self.assertEqual(llm.chat("s", "u", credentials=llm.RunCredentials({})).provider, "openrouter")
+        self.assertEqual(send.call_count, 4)
+
+    @patch.dict(os.environ, {"GROQ_API_KEY": "example"}, clear=True)
+    @patch("core.llm._open")
+    def test_distinguish_quota_model_and_bad_request(self, send):
+        for status, code in [(402, "quota"), (404, "model_unavailable"), (400, "http_error")]:
+            send.side_effect = http_error(status, {})
+            self.assertEqual(smoke_provider("groq")["error"]["code"], code)
