@@ -1,4 +1,4 @@
-import type { AuditEntry, CrewTemplate, Connector, ConnectorInput, ProviderConnection, ProviderConnectionInput, ProviderTestResult, UserProfile, Automation, AutomationChatReply, AutomationInput, ProviderChoice, ProviderResult, Agent, ApprovalItem, ManagedAgent, RunDetail, RunSummary, Session, Task } from './types'
+import type { AuditEntry, CrewTemplate, Connector, ConnectorInput, ProviderConnection, ProviderConnectionInput, ProviderTestResult, UserProfile, Automation, AutomationChatReply, AutomationInput, ProviderChoice, ProviderResult, RunLimits, Agent, ApprovalItem, ManagedAgent, RunDetail, RunSummary, Session, Task } from './types'
 
 export type Decision = 'approve' | 'reject'
 
@@ -137,8 +137,16 @@ function count(value: unknown): boolean {
   return value == null || (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0)
 }
 
+function money(value: unknown): boolean {
+  return value == null || (typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value))
+}
+
+function limits(row: Record<string, unknown>): boolean {
+  return count(row.token_limit) && money(row.cost_limit_usd) && money(row.usd_per_million)
+}
+
 function usage(row: Record<string, unknown>): boolean {
-  return count(row.prompt_tokens) && count(row.completion_tokens) &&
+  return money(row.estimated_cost_usd) && count(row.prompt_tokens) && count(row.completion_tokens) &&
     count(row.known_prompt_tokens) && count(row.known_completion_tokens) && count(row.usage_calls)
 }
 
@@ -162,17 +170,19 @@ function isSmokeResult(value: unknown): value is ProviderResult {
 }
 
 function isSummary(value: unknown): value is RunSummary {
-  return isRow(value) && usage(value) && strings(value, 'goal', 'created_at') && timestamp(value.finished_at) &&
-    typeof value.status === 'string' && ['queued', 'running', 'done', 'failed'].includes(value.status)
+  return isRow(value) && usage(value) && limits(value) && strings(value, 'goal', 'created_at') && timestamp(value.finished_at) &&
+    typeof value.status === 'string' && ['queued', 'running', 'paused', 'done', 'failed'].includes(value.status)
 }
 
 function isApproval(value: unknown): value is ApprovalItem {
   return isRow(value) && strings(value, 'action', 'created_at') && Number.isSafeInteger(value.run) &&
+    (value.task_id == null || Number.isSafeInteger(value.task_id)) &&
     typeof value.status === 'string' && ['pending', 'approved', 'rejected'].includes(value.status)
 }
 
 function isTask(value: unknown): value is Task {
   return isRow(value) && usage(value) && isAgent(value.agent) && strings(value, 'title', 'instruction', 'output') &&
+    (value.retryable === undefined || typeof value.retryable === 'boolean') &&
     Number.isSafeInteger(value.wave) && Number.isSafeInteger(value.sort_order) &&
     timestamp(value.started_at) && timestamp(value.finished_at) &&
     typeof value.status === 'string' && ['pending', 'working', 'done', 'failed', 'skipped'].includes(value.status)
@@ -234,7 +244,9 @@ function isTemplate(value: unknown): value is CrewTemplate {
 }
 
 function isAutomation(value: unknown): value is Automation {
-  return isRow(value) &&
+  return isRow(value) && limits(value) &&
+    (value.approval_steps === undefined || (Array.isArray(value.approval_steps) &&
+      value.approval_steps.every(step => typeof step === 'string'))) &&
     strings(value, 'name', 'goal', 'model', 'created_at', 'updated_at') &&
     Array.isArray(value.steps) && value.steps.every(step => typeof step === 'string') &&
     typeof value.trigger === 'string' &&
@@ -397,11 +409,17 @@ export const api = {
     if (data.id !== id) throw new ApiError(200, invalidData)
     return data
   },
-  async createRun(goal: string, signal?: AbortSignal): Promise<RunDetail> {
-    return detail(await request('/runs/', signal, { goal }))
+  async createRun(goal: string, signal?: AbortSignal, limits?: RunLimits): Promise<RunDetail> {
+    return detail(await request('/runs/', signal, { goal, ...limits }))
   },
-  async decide(id: number, action: Decision, signal?: AbortSignal): Promise<ApprovalItem> {
-    const data = await request('/approvals/' + id + '/' + action + '/', signal, {})
+  async retryStep(runId: number, taskId: number, signal?: AbortSignal): Promise<RunDetail> {
+    const run = detail(await request(`/runs/${runId}/tasks/${taskId}/retry/`, signal, {}))
+    if (run.id !== runId) throw new ApiError(202, invalidData)
+    return run
+  },
+  async decide(id: number, action: Decision, signal?: AbortSignal, instruction?: string): Promise<ApprovalItem> {
+    const body = action === 'approve' && instruction ? { instruction } : {}
+    const data = await request('/approvals/' + id + '/' + action + '/', signal, body)
     if (!isApproval(data) || data.id !== id || data.status !== (action === 'approve' ? 'approved' : 'rejected')) {
       throw new ApiError(200, invalidData)
     }
